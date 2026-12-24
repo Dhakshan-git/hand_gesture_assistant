@@ -13,7 +13,6 @@ from .geometry import (
     finger_curl_angle_deg,
     finger_extension_ratio,
     finger_length,
-    is_finger_extended,
     palm_center,
     to_aspect_corrected,
 )
@@ -167,18 +166,14 @@ def normalize_hand(
         f_lengths[name] = finger_length(lm, name, aspect_ratio=aspect_ratio) / scale.reference_scale
         f_curls[name] = finger_curl_angle_deg(angle_source, name, use_3d=True)
         # Straightness ratio is most reliable in 2D isotropic coordinates without monocular z noise
-        f_ratios[name] = finger_extension_ratio(lm, name, aspect_ratio=aspect_ratio)
-        f_ext[name] = is_finger_extended(
-            lm,
-            name,
-            aspect_ratio=aspect_ratio,
-            use_3d=(wlm is not None),
-        )
-        # Use 3D curl angle from world landmarks when available for robustness under rotation
+        f_ratios[name] = finger_extension_ratio(lm, name, aspect_ratio=aspect_ratio, use_z=False)
         if wlm is not None:
             min_ang = 136.0 if name == "thumb" else 146.0
             min_rat = 0.72 if name == "thumb" else 0.76
-            f_ext[name] = (f_curls[name] >= min_ang) and (f_ratios[name] >= min_rat)
+        else:
+            min_ang = 138.0 if name == "thumb" else 148.0
+            min_rat = 0.74 if name == "thumb" else 0.78
+        f_ext[name] = (f_curls[name] >= min_ang) and (f_ratios[name] >= min_rat)
 
     # Pinch distance ratios combine 2D isotropic distance with optional 3D world metric.
     # For pinch, pure 2D isotropic can look falsely pinched when one finger overlaps in Z;
