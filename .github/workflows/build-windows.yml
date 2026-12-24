@@ -1,0 +1,154 @@
+name: Build Windows Desktop App
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve app version
+        id: version
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -match '^refs/tags/v(\d+\.\d+\.\d+)$') {
+            $ver = $Matches[1]
+          } else {
+            $cfg = Get-Content "config/default.json" -Raw | ConvertFrom-Json
+            $ver = "$($cfg.app.version)"
+          }
+          Write-Host "Resolved version: $ver"
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "msi_version=$ver.0" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: "pip"
+
+      - name: Install lean dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+
+      - name: Check for redundant OpenCV wheels
+        shell: pwsh
+        run: |
+          $pkgs = python -m pip list --format=freeze
+          if (($pkgs -match '^opencv-contrib-python==') -and ($pkgs -match '^opencv-python==')) {
+            Write-Host "Both opencv-python and opencv-contrib-python detected; keeping opencv-contrib-python."
+            python -m pip uninstall -y opencv-python
+          }
+
+      - name: Download MediaPipe Hand Landmarker model
+        run: python scripts/download_model.py
+
+      - name: Download open-source UI fonts (Inter & JetBrains Mono)
+        run: python scripts/download_fonts.py
+
+      - name: Run automated test suite
+        run: python -m pytest -v
+
+      - name: Build lean standalone Windows app
+        run: python -m PyInstaller --clean --noconfirm aether.spec
+
+      - name: Verify bundle contents
+        shell: pwsh
+        run: |
+          $required = @(
+            "dist\AETHER\AETHER.exe",
+            "dist\AETHER\_internal\config\default.json",
+            "dist\AETHER\_internal\assets\themes\aether_dark.qss",
+            "dist\AETHER\_internal\models\hand_landmarker.task"
+          )
+          foreach ($item in $required) {
+            if (-not (Test-Path $item)) {
+              throw "Missing required bundled file: $item"
+            }
+          }
+          if (Test-Path "dist\AETHER\_internal\config\active_profile.json") {
+            throw "Unexpected developer file bundled: active_profile.json"
+          }
+          $sizeMb = [math]::Round(((Get-ChildItem "dist\AETHER" -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), 1)
+          Write-Host "Unpacked bundle size: $sizeMb MB"
+          $fonts = Get-ChildItem "dist\AETHER\_internal\assets\fonts\*.ttf" -ErrorAction SilentlyContinue
+          if (-not $fonts) {
+            Write-Warning "No bundled TTF fonts found; app will use system fallback fonts."
+          } else {
+            Write-Host "Bundled $($fonts.Count) font file(s)."
+          }
+
+      - name: Download Microsoft VC++ 2015-2022 x64 Redistributable
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "installer\redist" | Out-Null
+          Invoke-WebRequest -Uri "https://aka.ms/vs/17/release/vc_redist.x64.exe" -OutFile "installer\redist\vc_redist.x64.exe" -UseBasicParsing
+          $mb = [math]::Round(((Get-Item "installer\redist\vc_redist.x64.exe").Length / 1MB), 1)
+          Write-Host "Downloaded vc_redist.x64.exe ($mb MB)."
+
+      - name: Build Inno Setup installer (AETHER-Setup.exe)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "release" | Out-Null
+          $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+          if (-not $iscc) {
+            $defaultPath = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+            if (Test-Path $defaultPath) {
+              $iscc = $defaultPath
+            } else {
+              Write-Host "Installing Inno Setup via Chocolatey..."
+              choco install innosetup -y --no-progress
+              $iscc = $defaultPath
+            }
+          }
+          & $iscc "/DMyAppVersion=${{ steps.version.outputs.version }}" "installer\AETHER.iss"
+
+      - name: Set up .NET SDK for WiX v5 MSI build
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Build WiX v5 MSI installer (AETHER.msi)
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
+          $msiPath = "release\AETHER-${{ steps.version.outputs.version }}-x64.msi"
+          wix build -b SourceDir=dist\AETHER -d AppVersion=${{ steps.version.outputs.msi_version }} installer\AETHER.wxs -o $msiPath
+
+      - name: Package portable ZIP
+        shell: pwsh
+        run: |
+          $zipPath = "release\AETHER-${{ steps.version.outputs.version }}-windows-x64.zip"
+          Compress-Archive -Path "dist\AETHER\*" -DestinationPath $zipPath -Force
+          Get-ChildItem "release" | Select-Object Name, @{Name="SizeMB";Expression={[math]::Round($_.Length / 1MB, 1)}} | Format-Table -AutoSize
+
+      - name: Upload Windows installers and portable ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: AETHER-windows-x64
+          path: |
+            release\AETHER-Setup-*.exe
+            release\AETHER-*.msi
+            release\AETHER-*-windows-x64.zip
+          retention-days: 30
+
+      - name: Publish GitHub Release (on version tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release\AETHER-Setup-*.exe
+            release\AETHER-*.msi
+            release\AETHER-*-windows-x64.zip
+          generate_release_notes: true
