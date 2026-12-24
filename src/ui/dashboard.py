@@ -16,12 +16,13 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QSizePolicy,
     QSlider,
     QVBoxLayout,
     QWidget,
 )
 
-from ..calibration.profile_manager import ProfileManager
+from ..calibration.profile_manager import ProfileManager, safe_profile_stem
 from ..engine.runtime import AetherRuntime
 from ..gestures.gesture_state import GestureState
 from .calibration_wizard import CalibrationWizard
@@ -29,13 +30,23 @@ from .overlay import CursorOverlay
 from .settings import SettingsDialog
 from .system_tray import AetherSystemTray, create_aether_icon
 
+
+def _format_hotkey(spec: str) -> str:
+    """Convert pynput hotkey format (e.g. '<ctrl>+<alt>+<esc>') to display text."""
+    if not spec:
+        return ""
+    parts = [p.strip().strip("<>").capitalize() for p in spec.split("+") if p.strip()]
+    return "+".join(parts)
+
 _GESTURE_SWITCHES: tuple[tuple[str, str], ...] = (
     ("pointer", "Pointer Move"),
+    ("hover_palm", "Hybrid Palm Click"),
+    ("two_hand_trigger", "2-Hand Trigger"),
     ("left_click", "Left Click"),
     ("double_click", "Double Click"),
     ("right_click", "Right Click"),
     ("drag", "Drag & Drop"),
-    ("scroll", "2-Finger Scroll"),
+    ("scroll", "2-Finger Swipe"),
     ("zoom", "2-Hand Zoom"),
     ("window_manipulation", "Window Grab"),
     ("pause_resume", "Fist / Palm Pause"),
@@ -61,10 +72,12 @@ class AetherDashboard(QMainWindow):
         self.setWindowIcon(create_aether_icon(active=False))
         self.setMinimumSize(1120, 720)
 
-        self.overlay = CursorOverlay()
+        self._emergency_hotkey_label = _format_hotkey(
+            str(self.runtime.config.get("safety", {}).get("emergency_hotkey", "<ctrl>+<alt>+<esc>"))
+        )
+
+        self.overlay = CursorOverlay(monitors=self.runtime.display.monitors)
         self._overlay_enabled = bool(show_overlay)
-        if self._overlay_enabled:
-            self.overlay.show()
 
         self._build_ui()
         self._reload_profiles()
@@ -77,13 +90,15 @@ class AetherDashboard(QMainWindow):
             on_toggle_overlay=self._toggle_overlay,
             on_emergency_stop=self._emergency_stop,
             on_quit=self._quit_app,
+            emergency_hotkey_label=self._emergency_hotkey_label,
         )
         self.tray.show()
 
         self._last_ui_mode: tuple[bool, bool] | None = None
+        self._last_pill_key: tuple[str, str] | None = None
         self._ui_timer = QTimer(self)
         self._ui_timer.timeout.connect(self._refresh_ui)
-        self._ui_timer.start(33)  # ~30 Hz UI refresh, completely independent of input dispatch
+        self._ui_timer.start(100 if self.runtime.max_fps_mode else 33)
 
     def _make_card(self) -> QFrame:
         f = QFrame()
@@ -97,35 +112,42 @@ class AetherDashboard(QMainWindow):
         outer.setContentsMargins(16, 14, 16, 14)
         outer.setSpacing(12)
 
-        # Header bar
-        header = QHBoxLayout()
+        # Header bar (clean minimal top bar with hairline bottom divider)
+        header_bar = QFrame()
+        header_bar.setObjectName("HeaderBar")
+        header = QHBoxLayout(header_bar)
+        header.setContentsMargins(0, 0, 0, 12)
+        header.setSpacing(8)
         brand_col = QVBoxLayout()
-        brand_col.setSpacing(0)
+        brand_col.setSpacing(2)
         title = QLabel("AETHER")
         title.setObjectName("BrandTitle")
-        sub = QLabel("TOUCHLESS SPATIAL CONTROL  •  LOCAL CV ENGINE")
+        sub = QLabel("Touchless gesture control  ·  Local engine")
         sub.setObjectName("Subtitle")
         brand_col.addWidget(title)
         brand_col.addWidget(sub)
         header.addLayout(brand_col)
         header.addStretch()
 
-        self.lbl_state_pill = QLabel("STANDBY")
+        self.lbl_state_pill = QLabel("●  STANDBY")
         self.lbl_state_pill.setObjectName("StatePill")
         header.addWidget(self.lbl_state_pill)
 
-        self.btn_overlay = QPushButton("Overlay: ON" if self._overlay_enabled else "Overlay: OFF")
+        self.btn_overlay = QPushButton("Overlay On" if self._overlay_enabled else "Overlay Off")
+        self.btn_overlay.setObjectName("GhostBtn")
         self.btn_overlay.clicked.connect(self._toggle_overlay)
         header.addWidget(self.btn_overlay)
 
         self.btn_settings = QPushButton("Settings")
+        self.btn_settings.setObjectName("GhostBtn")
         self.btn_settings.clicked.connect(self._open_settings)
         header.addWidget(self.btn_settings)
 
-        self.btn_calibrate = QPushButton("Calibrate Hand")
+        self.btn_calibrate = QPushButton("Calibrate")
+        self.btn_calibrate.setObjectName("GhostBtn")
         self.btn_calibrate.clicked.connect(self._open_calibration)
         header.addWidget(self.btn_calibrate)
-        outer.addLayout(header)
+        outer.addWidget(header_bar)
 
         # Main split: Left = Live camera + telemetry strip, Right = Controls
         body = QHBoxLayout()
@@ -134,14 +156,16 @@ class AetherDashboard(QMainWindow):
         left_col = QVBoxLayout()
         left_col.setSpacing(10)
 
-        preview_card = self._make_card()
+        preview_card = QFrame()
+        preview_card.setObjectName("PreviewCard")
         p_layout = QVBoxLayout(preview_card)
-        p_layout.setContentsMargins(10, 10, 10, 10)
+        p_layout.setContentsMargins(8, 8, 8, 8)
         self.lbl_preview = QLabel("Initializing camera and MediaPipe Hand Landmarker...")
         self.lbl_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_preview.setMinimumSize(640, 420)
+        self.lbl_preview.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.lbl_preview.setStyleSheet(
-            "background-color: #04070D; border-radius: 8px; color: #6F8AA6; font-size: 13px;"
+            "background-color: #09090B; border-radius: 8px; color: #71717A; font-size: 12px;"
         )
         p_layout.addWidget(self.lbl_preview, stretch=1)
         left_col.addWidget(preview_card, stretch=1)
@@ -172,7 +196,7 @@ class AetherDashboard(QMainWindow):
         m_grid.addWidget(self.bar_conf, 3, 2, 1, 2)
 
         self.lbl_warning = QLabel("")
-        self.lbl_warning.setStyleSheet("color: #FFC107; font-weight: 600; font-size: 11px; background: transparent;")
+        self.lbl_warning.setObjectName("WarningText")
         m_grid.addWidget(self.lbl_warning, 3, 4)
         left_col.addWidget(metrics_card)
 
@@ -189,7 +213,12 @@ class AetherDashboard(QMainWindow):
         self.btn_pause.setMinimumHeight(42)
         self.btn_pause.clicked.connect(self._toggle_pause)
 
-        self.btn_estop = QPushButton("EMERGENCY STOP  (Ctrl+Alt+Esc)")
+        estop_text = (
+            f"EMERGENCY STOP  ({self._emergency_hotkey_label})"
+            if self._emergency_hotkey_label
+            else "EMERGENCY STOP"
+        )
+        self.btn_estop = QPushButton(estop_text)
         self.btn_estop.setObjectName("DangerBtn")
         self.btn_estop.setMinimumHeight(42)
         self.btn_estop.clicked.connect(self._emergency_stop)
@@ -221,8 +250,13 @@ class AetherDashboard(QMainWindow):
         self.chk_sim.toggled.connect(self.runtime.set_simulation_mode)
         pl.addWidget(self.chk_sim)
 
-        self.lbl_pinch_info = QLabel("Pinch ratio: —  |  Cursor: —")
-        self.lbl_pinch_info.setStyleSheet("color: #8BA6C4; font-size: 11px; background: transparent;")
+        self.chk_max_fps = QCheckBox("Maximum FPS Mode (bypass FX, 60 FPS target)")
+        self.chk_max_fps.setChecked(self.runtime.max_fps_mode)
+        self.chk_max_fps.toggled.connect(self._on_max_fps_toggled)
+        pl.addWidget(self.chk_max_fps)
+
+        self.lbl_pinch_info = QLabel("Pinch: —  ·  Cursor: —")
+        self.lbl_pinch_info.setObjectName("MonoValue")
         pl.addWidget(self.lbl_pinch_info)
         right_col.addWidget(prof_card)
 
@@ -236,24 +270,28 @@ class AetherDashboard(QMainWindow):
 
         row_s = QHBoxLayout()
         self.slider_sens = QSlider(Qt.Orientation.Horizontal)
-        self.slider_sens.setRange(50, 200)
+        self.slider_sens.setRange(40, 250)
         self.slider_sens.setValue(int(round(self.runtime.mapper.sensitivity * 100)))
         self.slider_sens.valueChanged.connect(self._on_sens_changed)
         self.lbl_sens_val = QLabel(f"{self.runtime.mapper.sensitivity:.2f}x")
-        self.lbl_sens_val.setStyleSheet("background: transparent; min-width: 44px;")
+        self.lbl_sens_val.setObjectName("MonoValue")
+        self.lbl_sens_val.setMinimumWidth(46)
+        self.lbl_sens_val.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         row_s.addWidget(self.slider_sens)
         row_s.addWidget(self.lbl_sens_val)
         sl.addLayout(row_s)
 
         row_sm = QHBoxLayout()
-        lbl_sm = QLabel("Stability:")
-        lbl_sm.setStyleSheet("color: #8BA6C4; background: transparent;")
+        lbl_sm = QLabel("Stability")
+        lbl_sm.setObjectName("MutedText")
         self.slider_smooth = QSlider(Qt.Orientation.Horizontal)
-        self.slider_smooth.setRange(30, 250)
+        self.slider_smooth.setRange(20, 400)
         self.slider_smooth.setValue(int(round(self.runtime.mapper.filter.min_cutoff * 100)))
         self.slider_smooth.valueChanged.connect(self._on_smooth_changed)
         self.lbl_smooth_val = QLabel(f"{self.runtime.mapper.filter.min_cutoff:.2f} Hz")
-        self.lbl_smooth_val.setStyleSheet("background: transparent; min-width: 52px;")
+        self.lbl_smooth_val.setObjectName("MonoValue")
+        self.lbl_smooth_val.setMinimumWidth(56)
+        self.lbl_smooth_val.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         row_sm.addWidget(lbl_sm)
         row_sm.addWidget(self.slider_smooth)
         row_sm.addWidget(self.lbl_smooth_val)
@@ -288,16 +326,15 @@ class AetherDashboard(QMainWindow):
         lbl_r.setObjectName("SectionTitle")
         rl.addWidget(lbl_r)
         ref_text = QLabel(
-            "• Index up: Move cursor\n"
-            "• Thumb+Index pinch: Click / 2× Double-click\n"
-            "• Thumb+Index hold & move: Drag & drop\n"
-            "• Thumb+Middle pinch: Right click\n"
-            "• Index+Middle up: Vertical / Horizontal scroll\n"
-            "• Both hands pinch: Spread/close to Zoom\n"
-            "• Both hands fist: Move / Resize window\n"
-            "• Hold Fist: Pause  • Hold Open Palm: Resume"
+            "Index up  ·  Move fast to pass, slow down to lock (2s)\n"
+            "Open palm  ·  Pre-anchored click anywhere or while locked\n"
+            "2-Hand Trigger  ·  Off-hand pinch/palm = 1×  ·  Off-hand fist = 2×\n"
+            "Two-finger swipe  ·  Smooth scroll with inertia\n"
+            "Thumb + Index hold  ·  Stabilized drag & drop\n"
+            "Two-hand pinch / fist  ·  Zoom  /  Move & resize window\n"
+            "Hold fist / open palm  ·  Pause / resume"
         )
-        ref_text.setStyleSheet("color: #9EB6CF; font-size: 11px; line-height: 1.45; background: transparent;")
+        ref_text.setObjectName("MutedText")
         rl.addWidget(ref_text)
         right_col.addWidget(ref_card, stretch=1)
 
@@ -321,29 +358,51 @@ class AetherDashboard(QMainWindow):
             self.profile_combo.addItem(name)
         self.profile_combo.blockSignals(False)
 
+    def _sync_sliders_from_runtime(self) -> None:
+        sens = float(self.runtime.mapper.sensitivity)
+        cutoff = float(self.runtime.mapper.filter.min_cutoff)
+        self.slider_sens.blockSignals(True)
+        self.slider_sens.setValue(int(round(sens * 100)))
+        self.slider_sens.blockSignals(False)
+        self.lbl_sens_val.setText(f"{sens:.2f}x")
+        self.slider_smooth.blockSignals(True)
+        self.slider_smooth.setValue(int(round(cutoff * 100)))
+        self.slider_smooth.blockSignals(False)
+        self.lbl_smooth_val.setText(f"{cutoff:.2f} Hz")
+
+    def _sync_gesture_checks_from_runtime(self) -> None:
+        for key, cb in self._gesture_checks.items():
+            cb.blockSignals(True)
+            cb.setChecked(bool(self.runtime.gesture_engine.enabled.get(key, True)))
+            cb.blockSignals(False)
+
     def _on_profile_selected(self, name: str) -> None:
-        if not name or name == "Generalized Defaults":
+        if not name:
+            return
+        if name == "Generalized Defaults":
+            self.runtime.reset_to_defaults(persist=True)
+            self._sync_sliders_from_runtime()
+            self._sync_gesture_checks_from_runtime()
             return
         try:
             prof = self.profile_manager.load(name)
-            self.runtime.apply_profile(prof)
-            self.slider_sens.setValue(int(round(prof.preferred_sensitivity * 100)))
-            self.slider_smooth.setValue(int(round(prof.preferred_min_cutoff * 100)))
+            self.runtime.apply_profile(prof, persist=True)
+            self._sync_sliders_from_runtime()
         except Exception as exc:
             QMessageBox.warning(self, "Profile Error", str(exc))
 
     def _on_sens_changed(self, value: int) -> None:
         sens = value / 100.0
         self.lbl_sens_val.setText(f"{sens:.2f}x")
-        self.runtime.update_settings({"cursor": {"sensitivity": sens}})
+        self.runtime.update_settings({"cursor": {"sensitivity": sens}}, persist=True)
 
     def _on_smooth_changed(self, value: int) -> None:
         cutoff = value / 100.0
         self.lbl_smooth_val.setText(f"{cutoff:.2f} Hz")
-        self.runtime.update_settings({"cursor": {"smoothing": {"min_cutoff": cutoff}}})
+        self.runtime.update_settings({"cursor": {"smoothing": {"min_cutoff": cutoff}}}, persist=True)
 
     def _on_gesture_toggled(self, key: str, checked: bool) -> None:
-        self.runtime.gesture_engine.set_enabled_map({key: checked})
+        self.runtime.update_settings({"gestures": {"enabled": {key: checked}}}, persist=True)
 
     def _toggle_control(self) -> None:
         new_state = not self.runtime.control_enabled
@@ -358,30 +417,34 @@ class AetherDashboard(QMainWindow):
         self.runtime.emergency_stop()
         self._sync_buttons()
 
+    def _on_max_fps_toggled(self, checked: bool) -> None:
+        self.runtime.set_max_fps_mode(checked, persist=True)
+        self._ui_timer.setInterval(100 if checked else 33)
+
     def _toggle_overlay(self) -> None:
         self._overlay_enabled = not self._overlay_enabled
         if self._overlay_enabled:
-            self.overlay.show()
-            self.btn_overlay.setText("Overlay: ON")
+            self.btn_overlay.setText("Overlay On")
         else:
             self.overlay.hide()
-            self.btn_overlay.setText("Overlay: OFF")
+            self.btn_overlay.setText("Overlay Off")
 
     def _open_settings(self) -> None:
         dlg = SettingsDialog(self.runtime, self)
         if dlg.exec():
-            self.slider_sens.setValue(int(round(self.runtime.mapper.sensitivity * 100)))
-            self.slider_smooth.setValue(int(round(self.runtime.mapper.filter.min_cutoff * 100)))
+            self._sync_sliders_from_runtime()
 
     def _open_calibration(self) -> None:
         wiz = CalibrationWizard(self.runtime, self.profile_manager, self)
         if wiz.exec() and wiz.saved_profile is not None:
             self._reload_profiles()
-            idx = self.profile_combo.findText(wiz.saved_profile.name)
+            stem = safe_profile_stem(wiz.saved_profile.name)
+            idx = self.profile_combo.findText(stem)
             if idx >= 0:
+                self.profile_combo.blockSignals(True)
                 self.profile_combo.setCurrentIndex(idx)
-            self.slider_sens.setValue(int(round(wiz.saved_profile.preferred_sensitivity * 100)))
-            self.slider_smooth.setValue(int(round(wiz.saved_profile.preferred_min_cutoff * 100)))
+                self.profile_combo.blockSignals(False)
+            self._sync_sliders_from_runtime()
 
     def _sync_buttons(self) -> None:
         active = self.runtime.control_enabled
@@ -419,23 +482,37 @@ class AetherDashboard(QMainWindow):
         elif not snap.camera_connected:
             self.lbl_preview.setText(snap.camera_error or "Camera disconnected — attempting reconnect...")
 
-        # Status pill
+        # Status pill (Modern Minimal muted fills + crisp semantic borders)
         if snap.emergency_stopped:
-            pill_text, pill_color = "EMERGENCY STOP", "#FF5252"
+            pill_text, pill_fg, pill_bg, pill_bd = "EMERGENCY STOP", "#FCA5A5", "#241315", "#7F1D1D"
         elif snap.simulation_mode and snap.control_enabled:
-            pill_text, pill_color = "SIMULATION ACTIVE", "#40C4FF"
+            pill_text, pill_fg, pill_bg, pill_bd = "SIMULATION", "#93C5FD", "#111B2E", "#1E40AF"
         elif snap.control_enabled and not snap.paused:
-            pill_text, pill_color = snap.state.value, "#00E676"
+            pill_text, pill_fg, pill_bg, pill_bd = snap.state.value, "#86EFAC", "#0F2417", "#166534"
         elif snap.paused:
-            pill_text, pill_color = "PAUSED", "#FFC107"
+            pill_text, pill_fg, pill_bg, pill_bd = "PAUSED", "#FCD34D", "#231B0E", "#854D0E"
         else:
-            pill_text, pill_color = "STANDBY", "#00E5FF"
+            pill_text, pill_fg, pill_bg, pill_bd = "STANDBY", "#E4E4E7", "#1F1F23", "#323238"
 
-        self.lbl_state_pill.setText(pill_text)
-        self.lbl_state_pill.setStyleSheet(
-            f"background-color: rgba(14,24,38,220); border: 1px solid {pill_color};"
-            f"border-radius: 10px; padding: 4px 12px; color: {pill_color}; font-weight: 700;"
-        )
+        pill_key = (pill_text, pill_fg)
+        if pill_key != self._last_pill_key:
+            self._last_pill_key = pill_key
+            self.lbl_state_pill.setText(f"●  {pill_text}")
+            self.lbl_state_pill.setStyleSheet(
+                f"background-color: {pill_bg}; border: 1px solid {pill_bd};"
+                f"border-radius: 11px; padding: 4px 12px; color: {pill_fg};"
+                f"font-size: 11px; font-weight: 600; letter-spacing: 0.6px;"
+            )
+
+        if self.chk_sim.isChecked() != snap.simulation_mode:
+            self.chk_sim.blockSignals(True)
+            self.chk_sim.setChecked(snap.simulation_mode)
+            self.chk_sim.blockSignals(False)
+        if self.chk_max_fps.isChecked() != snap.max_fps_mode:
+            self.chk_max_fps.blockSignals(True)
+            self.chk_max_fps.setChecked(snap.max_fps_mode)
+            self.chk_max_fps.blockSignals(False)
+            self._ui_timer.setInterval(100 if snap.max_fps_mode else 33)
 
         self.val_gesture.setText(snap.gesture_label)
         self.val_fps.setText(f"{snap.perf.fps:.1f}")
@@ -454,8 +531,9 @@ class AetherDashboard(QMainWindow):
 
         pr = f"{snap.pinch_ratio:.2f}" if snap.pinch_ratio is not None else "—"
         cur = f"{snap.cursor_px[0]}, {snap.cursor_px[1]}" if snap.cursor_px is not None else "—"
-        ops = f"  |  FX: {','.join(snap.applied_ops)}" if snap.applied_ops else ""
-        self.lbl_pinch_info.setText(f"Pinch ratio: {pr}  |  Cursor: {cur}{ops}")
+        cap = f"  ·  Cap: {snap.perf.capture_fps:.0f}" if snap.perf.capture_fps > 0 else ""
+        ops = f"  ·  FX: {','.join(snap.applied_ops)}" if snap.applied_ops else ""
+        self.lbl_pinch_info.setText(f"Pinch: {pr}  ·  Cursor: {cur}{cap}{ops}")
 
         if self._overlay_enabled:
             self.overlay.update_telemetry(
@@ -466,34 +544,44 @@ class AetherDashboard(QMainWindow):
                 pinch_ratio=snap.pinch_ratio,
                 mouse_held=snap.mouse_button_held,
                 warning=warn if (snap.control_enabled and not snap.quality.is_reliable) else "",
+                hover_remaining_s=snap.hover_pause_remaining_s,
+                hover_total_s=self.runtime.gesture_engine.hover_pause_s,
+                hover_target_name=snap.hover_target_name,
+                hover_intent_progress=snap.hover_intent_progress,
             )
 
     def _restore_from_tray(self) -> None:
+        self.runtime.set_preview_enabled(True)
         self.showNormal()
         self.activateWindow()
         self.raise_()
 
-    def _quit_app(self) -> None:
-        self._quitting = True
+    def _shutdown_once(self) -> None:
+        if getattr(self, "_shutdown_done", False):
+            return
+        self._shutdown_done = True
         self._ui_timer.stop()
         self.overlay.close()
         self.tray.hide()
         self.runtime.stop()
+
+    def _quit_app(self) -> None:
+        self._quitting = True
+        self._shutdown_once()
         self.close()
 
     def closeEvent(self, event) -> None:
         if self.minimize_to_tray and not self._quitting and self.tray.isVisible():
             event.ignore()
+            self.runtime.set_preview_enabled(False)
             self.hide()
+            hint = f" Use {self._emergency_hotkey_label} for Emergency Stop." if self._emergency_hotkey_label else ""
             self.tray.showMessage(
                 "AETHER",
-                "Running in background. Use Ctrl+Alt+Esc for Emergency Stop.",
+                f"Running in background.{hint}",
                 self.tray.MessageIcon.Information,
                 2000,
             )
             return
-        self._ui_timer.stop()
-        self.overlay.close()
-        self.tray.hide()
-        self.runtime.stop()
+        self._shutdown_once()
         event.accept()
