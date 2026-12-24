@@ -25,30 +25,14 @@ VK_SUBTRACT = 0x6D
 VK_0 = 0x30
 
 if sys.platform == "win32":
-    from ctypes import wintypes
-
-    INPUT_KEYBOARD = 1
-    KEYEVENTF_KEYUP = 0x0002
-    ULONG_PTR = ctypes.c_ulonglong if ctypes.sizeof(ctypes.c_void_p) == 8 else ctypes.c_ulong
-
-    class KEYBDINPUT(ctypes.Structure):
-        _fields_ = [
-            ("wVk", wintypes.WORD),
-            ("wScan", wintypes.WORD),
-            ("dwFlags", wintypes.DWORD),
-            ("time", wintypes.DWORD),
-            ("dwExtraInfo", ULONG_PTR),
-        ]
-
-    class _KBD_UNION(ctypes.Union):
-        _fields_ = [("ki", KEYBDINPUT)]
-
-    class KBD_INPUT(ctypes.Structure):
-        _anonymous_ = ("u",)
-        _fields_ = [
-            ("type", wintypes.DWORD),
-            ("u", _KBD_UNION),
-        ]
+    from ._win32 import (
+        INPUT as KBD_INPUT,
+        INPUT_KEYBOARD,
+        KEYBDINPUT,
+        KEYEVENTF_KEYUP,
+        ULONG_PTR,
+        user32 as _user32,
+    )
 
 
 class KeyboardController:
@@ -60,9 +44,9 @@ class KeyboardController:
         self._held_vks: set[int] = set()
         self.events: list[tuple[str, tuple[int, ...]]] = []
 
-    def _send_vk(self, vk: int, key_up: bool = False) -> None:
+    def _send_vk(self, vk: int, key_up: bool = False) -> bool:
         if self.simulation or sys.platform != "win32":
-            return
+            return True
         inp = KBD_INPUT()
         inp.type = INPUT_KEYBOARD
         inp.ki.wVk = int(vk)
@@ -70,7 +54,17 @@ class KeyboardController:
         inp.ki.dwFlags = KEYEVENTF_KEYUP if key_up else 0
         inp.ki.time = 0
         inp.ki.dwExtraInfo = 0
-        ctypes.windll.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(KBD_INPUT))
+        sent = _user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(KBD_INPUT))
+        if sent != 1:
+            log.debug(
+                "Keyboard SendInput returned %d (vk=0x%x, up=%s, err=%d); target may be elevated/UIPI protected.",
+                sent,
+                vk,
+                key_up,
+                ctypes.get_last_error(),
+            )
+            return False
+        return True
 
     def key_down(self, vk: int) -> None:
         with self._lock:
@@ -127,8 +121,10 @@ class KeyboardController:
 
     def release_all(self) -> None:
         with self._lock:
-            for vk in list(self._held_vks):
-                self._send_vk(vk, key_up=True)
+            held = list(self._held_vks)
             self._held_vks.clear()
+            for vk in held:
+                self._send_vk(vk, key_up=True)
             for mod in (VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN):
-                self._send_vk(mod, key_up=True)
+                if mod not in held:
+                    self._send_vk(mod, key_up=True)
