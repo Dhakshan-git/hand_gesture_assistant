@@ -53,13 +53,16 @@ HAND_CONNECTIONS: tuple[tuple[int, int], ...] = (
 
 
 def to_aspect_corrected(points: np.ndarray, aspect_ratio: float = 1.0) -> np.ndarray:
-    """Scale x coordinates by image aspect ratio (width/height) for isotropic 2D distances.
+    """Scale x and z coordinates by image aspect ratio (width/height) for isotropic distances.
 
-    Preserves y and z scale. Expects shape (..., 2) or (..., 3).
+    Preserves y scale. MediaPipe normalized z is scaled roughly like x (image width).
+    Expects shape (..., 2) or (..., 3).
     """
     pts = np.asarray(points, dtype=np.float64).copy()
     if aspect_ratio > 0 and aspect_ratio != 1.0:
         pts[..., 0] *= aspect_ratio
+        if pts.shape[-1] >= 3:
+            pts[..., 2] *= aspect_ratio
     return pts
 
 
@@ -121,13 +124,21 @@ def finger_curl_angle_deg(landmarks: np.ndarray, finger: str, use_3d: bool = Tru
     return 0.65 * pip + 0.35 * dip
 
 
-def finger_extension_ratio(landmarks: np.ndarray, finger: str, aspect_ratio: float = 1.0) -> float:
+def finger_extension_ratio(
+    landmarks: np.ndarray,
+    finger: str,
+    aspect_ratio: float = 1.0,
+    use_z: bool = False,
+) -> float:
     """Compute straightness ratio: dist(MCP, TIP) / sum(bone lengths).
 
     Completely scale-invariant and finger-length-invariant: ~1.0 when straight, <0.65 when curled.
+    Defaults to 2D isotropic coordinates to avoid monocular depth noise.
     """
     j0, j1, j2, j3 = FINGER_JOINTS[finger]
     pts = to_aspect_corrected(landmarks, aspect_ratio)
+    if not use_z:
+        pts = pts[:, :2]
     bone_len = (
         float(np.linalg.norm(pts[j1] - pts[j0]))
         + float(np.linalg.norm(pts[j2] - pts[j1]))
@@ -177,7 +188,7 @@ def estimate_hand_orientation(landmarks: np.ndarray, handedness: str = "Right") 
       - ``roll_deg``: angle of wrist->middle_mcp vector in image plane (0 = upright)
       - ``palm_facing``: sign/magnitude of palm normal z-component (+1 facing camera)
       - ``normal_x``, ``normal_y``, ``normal_z``: unit palm normal
-      - ``tilt_factor``: cos(tilt) in [0.15, 1.0], used to compensate scale foreshortening
+      - ``tilt_factor``: cos(tilt) in [0.25, 1.0], used to compensate scale foreshortening
     """
     wrist = np.asarray(landmarks[0], dtype=np.float64)
     index_mcp = np.asarray(landmarks[5], dtype=np.float64)
@@ -201,13 +212,13 @@ def estimate_hand_orientation(landmarks: np.ndarray, handedness: str = "Right") 
             "tilt_factor": 1.0,
         }
     normal /= norm_len
-    # Mirror handedness convention so palm facing camera is positive for both hands
+    # Mirror handedness convention so palm facing camera is positive (+1) for both hands.
     if handedness.lower() == "left":
         normal = -normal
     tilt_factor = max(0.25, abs(float(normal[2])))
     return {
         "roll_deg": roll_deg,
-        "palm_facing": float(-normal[2]),
+        "palm_facing": float(normal[2]),
         "normal_x": float(normal[0]),
         "normal_y": float(normal[1]),
         "normal_z": float(normal[2]),
