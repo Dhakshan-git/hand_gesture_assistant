@@ -84,6 +84,9 @@ class HandTracker:
                     else mp_python.BaseOptions.Delegate.CPU
                 ),
             )
+            if self.running_mode_name == "LIVE_STREAM":
+                log.warning("LIVE_STREAM running_mode is not implemented; falling back to VIDEO mode.")
+                self.running_mode_name = "VIDEO"
             running_mode = (
                 vision.RunningMode.IMAGE
                 if self.running_mode_name == "IMAGE"
@@ -120,6 +123,7 @@ class HandTracker:
                     raise
 
             self._mp = mp
+            self._last_timestamp_ms = -1
             self._initialized = True
             self._init_error = ""
             log.info(
@@ -137,6 +141,7 @@ class HandTracker:
     def reset_state(self) -> None:
         self._identity.reset()
         self._confidence.reset()
+        self._last_timestamp_ms = -1
 
     def process_frame(
         self,
