@@ -73,8 +73,8 @@ def main() -> int:
         t0 = time.perf_counter()
         qm.evaluate_frame(bright_frame, timestamp=i * 0.033)
         q_times.append((time.perf_counter() - t0) * 1000.0)
-    mean, med, p95 = _stats(q_times)
-    print(f"{'Quality monitor':32s}: mean={mean:5.2f}ms  med={med:5.2f}ms  p95={p95:5.2f}ms")
+    q_mean, q_med, q_p95 = _stats(q_times)
+    print(f"{'Quality monitor':32s}: mean={q_mean:5.2f}ms  med={q_med:5.2f}ms  p95={q_p95:5.2f}ms")
 
     # 3. GestureEngine FSM benchmark (synthetic landmarks)
     eng = GestureEngine()
@@ -86,8 +86,8 @@ def main() -> int:
         t0 = time.perf_counter()
         eng.process(res)
         g_times.append((time.perf_counter() - t0) * 1000.0)
-    mean, med, p95 = _stats(g_times)
-    print(f"{'Gesture FSM + normalization':32s}: mean={mean:5.3f}ms  med={med:5.3f}ms  p95={p95:5.3f}ms")
+    g_mean, g_med, g_p95 = _stats(g_times)
+    print(f"{'Gesture FSM + normalization':32s}: mean={g_mean:5.3f}ms  med={g_med:5.3f}ms  p95={g_p95:5.3f}ms")
 
     # 4. MediaPipe HandLandmarker inference benchmark
     tracker = HandTracker({"model_path": "models/hand_landmarker.task", "running_mode": "VIDEO"})
@@ -108,8 +108,14 @@ def main() -> int:
     ts = time.monotonic()
     # Warm up 3 frames
     for _ in range(3):
-        frame = cap.read()[1] if cap is not None else bright_frame
-        ts += 0.033
+        if cap is not None:
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                continue
+            ts = time.monotonic()
+        else:
+            frame = bright_frame
+            ts += 0.033
         tracker.process_frame(frame, ts, 0)
 
     for i in range(args.frames):
@@ -117,9 +123,10 @@ def main() -> int:
             ok, frame = cap.read()
             if not ok or frame is None:
                 continue
+            ts = time.monotonic()
         else:
             frame = bright_frame
-        ts += 0.033
+            ts += 0.033
         r = tracker.process_frame(frame, ts, i + 1)
         inf_times.append(r.inference_ms)
 
@@ -131,7 +138,7 @@ def main() -> int:
         mean, med, p95 = _stats(inf_times)
         fps_est = 1000.0 / max(mean, 1e-3)
         print(f"{'MediaPipe CPU inference':32s}: mean={mean:5.2f}ms  med={med:5.2f}ms  p95={p95:5.2f}ms  (~{fps_est:.1f} FPS)")
-        total_med = med + _stats(q_times)[1] + _stats(g_times)[1]
+        total_med = med + q_med + g_med
         print(f"{'Est. processing latency (med)':32s}: {total_med:5.2f}ms")
 
     print("-" * 64)
