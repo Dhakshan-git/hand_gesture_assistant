@@ -49,10 +49,12 @@ class HandIdentityTracker:
 
     def update(self, detections: list[HandDetection], timestamp: float) -> list[HandDetection]:
         """Match current frame detections to existing track IDs and smooth handedness."""
-        # Prune stale slots
+        # Prune stale slots (keep unmatched slots briefly during low-FPS dips so
+        # track IDs do not churn on every single frame below ~4.5 FPS).
         expired = [
             tid for tid, slot in self._slots.items()
             if (timestamp - slot.last_seen) > self.max_lost_s
+            and (slot.misses >= 2 or (timestamp - slot.last_seen) > max(self.max_lost_s, 1.5))
         ]
         for tid in expired:
             del self._slots[tid]
