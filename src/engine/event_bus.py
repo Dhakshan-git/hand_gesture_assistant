@@ -6,6 +6,9 @@ import threading
 from collections import defaultdict
 from typing import Any, Callable
 
+from ..diagnostics.logger import get_logger
+
+log = get_logger("engine.event_bus")
 EventCallback = Callable[[str, dict[str, Any]], None]
 
 
@@ -35,4 +38,4 @@ class EventBus:
             try:
                 cb(topic, data)
             except Exception:
-                pass
+                log.exception("EventBus subscriber failed for topic '%s'.", topic)

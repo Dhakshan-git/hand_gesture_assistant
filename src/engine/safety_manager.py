@@ -30,6 +30,7 @@ class SafetyManager:
         self._on_toggle_pause = on_toggle_pause
         self._on_watchdog_trip = on_watchdog_trip
 
+        self._state_lock = threading.Lock()
         self._hotkeys = None
         self._watchdog_thread: threading.Thread | None = None
         self._stop_event = threading.Event()
@@ -39,19 +40,23 @@ class SafetyManager:
 
     @property
     def emergency_triggered(self) -> bool:
-        return self._emergency_triggered
+        with self._state_lock:
+            return self._emergency_triggered
 
     def clear_emergency(self) -> None:
-        self._emergency_triggered = False
-        self._last_heartbeat = time.monotonic()
+        with self._state_lock:
+            self._emergency_triggered = False
+            self._last_heartbeat = time.monotonic()
 
     def heartbeat(self, timestamp: float | None = None) -> None:
-        self._last_heartbeat = time.monotonic() if timestamp is None else timestamp
+        with self._state_lock:
+            self._last_heartbeat = time.monotonic() if timestamp is None else timestamp
 
     def set_armed(self, armed: bool) -> None:
-        self._armed = bool(armed)
-        if armed:
-            self._last_heartbeat = time.monotonic()
+        with self._state_lock:
+            self._armed = bool(armed)
+            if armed:
+                self._last_heartbeat = time.monotonic()
 
     def start(self) -> None:
         """Register global hotkeys and launch watchdog monitoring thread."""
@@ -66,7 +71,13 @@ class SafetyManager:
             if self.emergency_hotkey:
                 mapping[self.emergency_hotkey] = self._handle_emergency
             if self.toggle_pause_hotkey:
-                mapping[self.toggle_pause_hotkey] = self._handle_toggle_pause
+                if self.toggle_pause_hotkey == self.emergency_hotkey:
+                    log.warning(
+                        "toggle_pause_hotkey matches emergency_hotkey (%s); keeping emergency stop.",
+                        self.emergency_hotkey,
+                    )
+                else:
+                    mapping[self.toggle_pause_hotkey] = self._handle_toggle_pause
 
             if mapping:
                 self._hotkeys = pynput_kb.GlobalHotKeys(mapping)
@@ -93,6 +104,8 @@ class SafetyManager:
         if self._hotkeys is not None:
             try:
                 self._hotkeys.stop()
+                if hasattr(self._hotkeys, "join"):
+                    self._hotkeys.join(timeout=1.0)
             except Exception:
                 pass
             self._hotkeys = None
@@ -106,8 +119,9 @@ class SafetyManager:
 
     def _handle_emergency(self) -> None:
         log.warning("EMERGENCY STOP triggered!")
-        self._emergency_triggered = True
-        self._armed = False
+        with self._state_lock:
+            self._emergency_triggered = True
+            self._armed = False
         if self._on_emergency_stop is not None:
             try:
                 self._on_emergency_stop()
@@ -125,10 +139,13 @@ class SafetyManager:
     def _watchdog_loop(self) -> None:
         tripped_for_stall = False
         while not self._stop_event.wait(0.15):
-            if not self._armed:
+            with self._state_lock:
+                armed = self._armed
+                last_hb = self._last_heartbeat
+            if not armed:
                 tripped_for_stall = False
                 continue
-            elapsed = time.monotonic() - self._last_heartbeat
+            elapsed = time.monotonic() - last_hb
             if elapsed > self.watchdog_timeout_s:
                 if not tripped_for_stall:
                     tripped_for_stall = True
