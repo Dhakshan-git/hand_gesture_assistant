@@ -10,6 +10,7 @@ from typing import Any
 class GestureState(Enum):
     IDLE = "IDLE"
     POINTER_ACTIVE = "POINTER_ACTIVE"
+    HOVER_LOCKED = "HOVER_LOCKED"
     PINCH_PENDING = "PINCH_PENDING"
     DRAGGING = "DRAGGING"
     SCROLLING = "SCROLLING"
@@ -41,6 +42,7 @@ class ActionType(Enum):
 ALLOWED_TRANSITIONS: dict[GestureState, frozenset[GestureState]] = {
     GestureState.IDLE: frozenset({
         GestureState.POINTER_ACTIVE,
+        GestureState.HOVER_LOCKED,
         GestureState.PINCH_PENDING,
         GestureState.SCROLLING,
         GestureState.ZOOMING,
@@ -50,6 +52,17 @@ ALLOWED_TRANSITIONS: dict[GestureState, frozenset[GestureState]] = {
     }),
     GestureState.POINTER_ACTIVE: frozenset({
         GestureState.IDLE,
+        GestureState.HOVER_LOCKED,
+        GestureState.PINCH_PENDING,
+        GestureState.SCROLLING,
+        GestureState.ZOOMING,
+        GestureState.WINDOW_MANIPULATION,
+        GestureState.PAUSED,
+        GestureState.TRACKING_LOST,
+    }),
+    GestureState.HOVER_LOCKED: frozenset({
+        GestureState.IDLE,
+        GestureState.POINTER_ACTIVE,
         GestureState.PINCH_PENDING,
         GestureState.SCROLLING,
         GestureState.ZOOMING,
@@ -126,3 +139,6 @@ class GestureFrameOutput:
     mouse_button_held: bool = False
     quality_warning: str = ""
     confidence: float = 0.0
+    hover_pause_remaining_s: float = 0.0
+    hover_target_name: str = ""
+    hover_intent_progress: float = 0.0
