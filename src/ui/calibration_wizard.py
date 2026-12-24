@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import threading
+
 import cv2
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
@@ -14,6 +16,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QProgressBar,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
 )
 
@@ -78,46 +81,71 @@ _STEPS: list[tuple[CalibrationStep, str, str, int]] = [
 class CalibrationWizard(QDialog):
     """Guides users through hand geometry calibration and persists local JSON profiles."""
 
+    _cameras_found = Signal(list)
+
     def __init__(self, runtime: AetherRuntime, profile_manager: ProfileManager, parent=None) -> None:
         super().__init__(parent)
         self.runtime = runtime
         self.profile_manager = profile_manager
+        self._initial_camera_index = runtime.camera.device_index
+        self._last_frame_id = -1
         self.session = CalibrationSession(
             dominant_hand=runtime.gesture_engine.dominant_hand,
-            camera_index=runtime.camera.device_index,
+            camera_index=self._initial_camera_index,
         )
         self.step_idx = 0
         self.saved_profile: HandCalibrationProfile | None = None
 
         self.setWindowTitle("AETHER — Hand Calibration Wizard")
         self.setMinimumSize(760, 560)
+        self._cameras_found.connect(self._on_cameras_found)
         self._build_ui()
-        self._prev_control = runtime.control_enabled
-        if self._prev_control:
+        if runtime.control_enabled:
             runtime.set_control_enabled(False)
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
-        self._timer.start(40)
+        self._timer.start(33)
         self._render_step()
+        self._start_camera_probe()
+
+    def _start_camera_probe(self) -> None:
+        active_idx = self._initial_camera_index
+        backend = self.runtime.camera.backend
+
+        def _worker() -> None:
+            cams = enumerate_cameras(max_index=4, backend=backend, skip_indices={active_idx})
+            self._cameras_found.emit([(c.index, c.name) for c in cams])
+
+        threading.Thread(target=_worker, name="AetherCalCamProbe", daemon=True).start()
+
+    def _on_cameras_found(self, found: list) -> None:
+        try:
+            existing = {self.cam_combo.itemData(i) for i in range(self.cam_combo.count())}
+            for idx, name in found:
+                if idx not in existing:
+                    self.cam_combo.addItem(name, idx)
+        except RuntimeError:
+            pass
 
     def _build_ui(self) -> None:
         layout = QVBoxLayout(self)
         layout.setSpacing(12)
 
         self.lbl_title = QLabel()
-        self.lbl_title.setStyleSheet("font-size: 18px; font-weight: 700; color: #00E5FF;")
+        self.lbl_title.setStyleSheet("font-size: 17px; font-weight: 600; color: #FAFAFA;")
         self.lbl_desc = QLabel()
         self.lbl_desc.setWordWrap(True)
-        self.lbl_desc.setStyleSheet("color: #C7DBEE;")
+        self.lbl_desc.setStyleSheet("color: #A1A1AA; font-size: 12px;")
         layout.addWidget(self.lbl_title)
         layout.addWidget(self.lbl_desc)
 
         self.preview = QLabel("Waiting for camera preview...")
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.preview.setMinimumHeight(290)
+        self.preview.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.preview.setStyleSheet(
-            "background-color: #05080E; border: 1px solid rgba(0,229,255,60); border-radius: 10px;"
+            "background-color: #09090B; border: 1px solid #26262B; border-radius: 10px; color: #71717A;"
         )
         layout.addWidget(self.preview, stretch=1)
 
@@ -125,12 +153,10 @@ class CalibrationWizard(QDialog):
         self.form_widget = QFormLayout()
         self.name_edit = QLineEdit(self.session.profile_name)
         self.cam_combo = QComboBox()
-        cams = enumerate_cameras(max_index=4, backend=self.runtime.camera.backend)
-        if cams:
-            for c in cams:
-                self.cam_combo.addItem(c.name, c.index)
-        else:
-            self.cam_combo.addItem(f"Camera {self.runtime.camera.device_index}", self.runtime.camera.device_index)
+        self.cam_combo.addItem(
+            f"Camera {self._initial_camera_index} (Current)",
+            self._initial_camera_index,
+        )
         self.hand_combo = QComboBox()
         self.hand_combo.addItems(["Right", "Left"])
         self.hand_combo.setCurrentText(self.session.dominant_hand)
@@ -148,13 +174,14 @@ class CalibrationWizard(QDialog):
         layout.addWidget(self.progress)
 
         self.lbl_status = QLabel("Ready.")
-        self.lbl_status.setStyleSheet("color: #7CEBFF; font-weight: 600;")
+        self.lbl_status.setStyleSheet("color: #60A5FA; font-size: 12px; font-weight: 500;")
         layout.addWidget(self.lbl_status)
 
         self.lbl_summary = QLabel("")
         self.lbl_summary.setWordWrap(True)
         self.lbl_summary.setStyleSheet(
-            "background-color: #0A111D; border: 1px solid rgba(0,229,255,40); border-radius: 8px; padding: 8px;"
+            "background-color: #17171A; border: 1px solid #26262B; border-radius: 8px;"
+            "padding: 10px; color: #E4E4E7; font-family: 'JetBrains Mono', 'Cascadia Code', 'Consolas', monospace; font-size: 11px;"
         )
         self.lbl_summary.setVisible(False)
         layout.addWidget(self.lbl_summary)
@@ -229,8 +256,9 @@ class CalibrationWizard(QDialog):
             self.session.dominant_hand = self.hand_combo.currentText()
         elif step == CalibrationStep.PRECISION_TEST:
             profile = self.session.build_profile()
+            self.session.step = CalibrationStep.COMPLETE
             self.profile_manager.save(profile)
-            self.runtime.apply_profile(profile)
+            self.runtime.apply_profile(profile, persist=True)
             self.saved_profile = profile
             self.accept()
             return
@@ -256,6 +284,10 @@ class CalibrationWizard(QDialog):
 
         step, _, _, target = _STEPS[self.step_idx]
         if target > 0 and snap.raw_tracking is not None:
+            # Skip duplicate polled frames so jitter estimation reflects real camera updates.
+            if snap.raw_tracking.frame_id == self._last_frame_id:
+                return
+            self._last_frame_id = snap.raw_tracking.frame_id
             msg = self.session.ingest(snap.raw_tracking)
             self.lbl_status.setText(msg)
             count = {
@@ -270,12 +302,19 @@ class CalibrationWizard(QDialog):
                 self.step_idx += 1
                 self._render_step()
 
+    def _restore_camera_if_changed(self) -> None:
+        if self.runtime.camera.device_index != self._initial_camera_index:
+            self.runtime.camera.configure_device(device_index=self._initial_camera_index)
+
     def closeEvent(self, event) -> None:
         self._timer.stop()
+        if self.saved_profile is None:
+            self._restore_camera_if_changed()
         super().closeEvent(event)
 
     def reject(self) -> None:
         self._timer.stop()
+        self._restore_camera_if_changed()
         super().reject()
 
     def accept(self) -> None:

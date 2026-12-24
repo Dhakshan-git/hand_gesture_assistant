@@ -8,20 +8,20 @@ from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 
 def create_aether_icon(active: bool = False) -> QIcon:
-    """Generate a crisp programmatic cyan/emerald arc reticle icon."""
+    """Generate a minimal matte rounded-square reticle icon matching aether.ico."""
     size = 64
     pm = QPixmap(size, size)
     pm.fill(Qt.GlobalColor.transparent)
     p = QPainter(pm)
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    p.setBrush(QColor(7, 11, 18))
-    p.setPen(QPen(QColor(0, 230, 118) if active else QColor(0, 229, 255), 3))
-    p.drawEllipse(4, 4, size - 8, size - 8)
-    accent = QColor(0, 230, 118) if active else QColor(0, 229, 255)
-    p.setPen(QPen(accent, 4))
-    p.drawArc(14, 14, size - 28, size - 28, 30 * 16, 120 * 16)
-    p.drawArc(14, 14, size - 28, size - 28, 210 * 16, 120 * 16)
-    p.setBrush(accent)
+    p.setBrush(QColor("#111113"))
+    p.setPen(QPen(QColor("#2E2E34"), 2))
+    p.drawRoundedRect(3, 3, size - 6, size - 6, 14, 14)
+    p.setPen(QPen(QColor("#F4F4F5"), 3.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    p.drawArc(14, 14, size - 28, size - 28, 35 * 16, 110 * 16)
+    p.drawArc(14, 14, size - 28, size - 28, 215 * 16, 110 * 16)
+    dot_color = QColor("#22C55E") if active else QColor("#3B82F6")
+    p.setBrush(dot_color)
     p.setPen(Qt.PenStyle.NoPen)
     p.drawEllipse(size // 2 - 6, size // 2 - 6, 12, 12)
     p.end()
@@ -40,6 +40,7 @@ class AetherSystemTray(QSystemTrayIcon):
         on_toggle_overlay,
         on_emergency_stop,
         on_quit,
+        emergency_hotkey_label: str = "Ctrl+Alt+Esc",
     ) -> None:
         super().__init__(create_aether_icon(active=False), parent)
         self.setToolTip("AETHER — Touchless Control (Standby)")
@@ -63,7 +64,8 @@ class AetherSystemTray(QSystemTrayIcon):
         menu.addAction(self.act_overlay)
         menu.addSeparator()
 
-        self.act_stop = QAction("Emergency Stop (Ctrl+Alt+Esc)", menu)
+        stop_label = f"Emergency Stop ({emergency_hotkey_label})" if emergency_hotkey_label else "Emergency Stop"
+        self.act_stop = QAction(stop_label, menu)
         self.act_stop.triggered.connect(on_emergency_stop)
         menu.addAction(self.act_stop)
 
