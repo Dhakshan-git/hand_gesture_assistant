@@ -1,0 +1,39 @@
+name: Bug report
+description: Report a crash, gesture misfire, installer problem, or regression in AETHER
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Launch AETHER (Setup.exe / MSI / source)
+        2. Enable Active Control
+        3. Perform gesture ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: AETHER version / install method
+      placeholder: v1.0.0 (AETHER-Setup.exe / AETHER.msi / portable ZIP / source)
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      placeholder: Windows 11 24H2, webcam model, resolution/FPS
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs (optional)
+      description: Paste any relevant lines from logs/aether.log (remove personal paths if desired).
+      render: text
