@@ -1,10 +1,15 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec file for packaging AETHER as a standalone Windows app."""
+"""PyInstaller spec file for packaging AETHER as a lean standalone Windows app."""
+
+from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
 
+# Bundle only factory configs (never bake a developer's active_profile.json / user_profiles/).
 datas = [
-    ("config", "config"),
+    ("config/default.json", "config"),
+    ("config/camera_profiles.json", "config"),
+    ("config/gesture_profiles.json", "config"),
     ("assets", "assets"),
     ("models/hand_landmarker.task", "models"),
 ]
@@ -20,6 +25,35 @@ hiddenimports = [
     "pynput.mouse._win32",
 ]
 
+# Keep matplotlib (imported by mediapipe.tasks.python.vision.drawing_utils at module load).
+# Exclude unused dev/scientific/Qt modules to minimize installer size and cold start.
+excludes = [
+    "tkinter",
+    "IPython",
+    "jupyter",
+    "scipy",
+    "sounddevice",
+    "PySide6.QtQml",
+    "PySide6.QtQuick",
+    "PySide6.QtNetwork",
+    "PySide6.QtSql",
+    "PySide6.QtTest",
+    "PySide6.QtXml",
+    "PySide6.QtDBus",
+    "PySide6.QtOpenGL",
+    "PySide6.QtOpenGLWidgets",
+    "PySide6.QtPrintSupport",
+    "PySide6.QtConcurrent",
+    "PySide6.QtDesigner",
+    "PySide6.QtHelp",
+    "PySide6.QtUiTools",
+    "PySide6.QtStateMachine",
+    "PySide6.QtSvg",
+    "PySide6.QtSvgWidgets",
+]
+
+version_file = "installer/version_info.txt" if Path("installer/version_info.txt").exists() else None
+
 a = Analysis(
     ["main.py"],
     pathex=["."],
@@ -29,7 +63,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["tkinter", "IPython", "jupyter"],
+    excludes=excludes,
     noarchive=False,
 )
 pyz = PYZ(a.pure)
@@ -45,6 +79,8 @@ exe = EXE(
     strip=False,
     upx=False,
     console=False,
+    icon="assets/icons/aether.ico",
+    version=version_file,
 )
 coll = COLLECT(
     exe,

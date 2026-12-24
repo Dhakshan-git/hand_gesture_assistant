@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  WiX Toolset v5 package definition for AETHER.
+  Builds a single self-contained Windows Installer package (AETHER.msi):
+    wix build -b SourceDir=dist\AETHER -d AppVersion=1.0.0.0 installer\AETHER.wxs -o release\AETHER-1.0.0-x64.msi
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <?ifndef AppVersion?>
+    <?define AppVersion = "1.0.0.0" ?>
+  <?endif?>
+
+  <Package Name="AETHER"
+           Manufacturer="AETHER Project"
+           Version="$(var.AppVersion)"
+           UpgradeCode="8E74A2B1-5C3D-4F92-9A61-D0E4C7B2F814"
+           Scope="perMachine"
+           InstallerVersion="500"
+           Compressed="yes">
+
+    <SummaryInformation Description="AETHER — Touchless Hand Gesture Control"
+                        Manufacturer="AETHER Project" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed."
+                  AllowSameVersionUpgrades="yes" />
+
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="AetherIcon" SourceFile="assets\icons\aether.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AetherIcon" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/Dhakshan-git/hand_gesture_assistant" />
+    <Property Id="ARPNOMODIFY" Value="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="AETHER" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="AppProgramsFolder" Name="AETHER" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder" />
+
+    <ComponentGroup Id="AetherFiles">
+      <Files Directory="INSTALLFOLDER" Include="!(bindpath.SourceDir)\**" />
+    </ComponentGroup>
+
+    <ComponentGroup Id="AetherShortcuts">
+      <Component Id="StartMenuShortcut" Directory="AppProgramsFolder" Guid="4A2F9C10-7B3E-4D88-9F12-6C5A1E2B3D01">
+        <Shortcut Id="ApplicationStartMenuShortcut"
+                  Name="AETHER"
+                  Description="AETHER — Touchless Hand Gesture Control"
+                  Target="[INSTALLFOLDER]AETHER.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="AetherIcon" />
+        <RemoveFolder Id="RemoveAppProgramsFolder" Directory="AppProgramsFolder" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\AETHER" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+
+      <Component Id="DesktopShortcut" Directory="DesktopFolder" Guid="4A2F9C10-7B3E-4D88-9F12-6C5A1E2B3D02">
+        <Shortcut Id="ApplicationDesktopShortcut"
+                  Name="AETHER"
+                  Description="AETHER — Touchless Hand Gesture Control"
+                  Target="[INSTALLFOLDER]AETHER.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="AetherIcon" />
+        <RegistryValue Root="HKCU" Key="Software\AETHER" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="ProductFeature" Title="AETHER" Level="1">
+      <ComponentGroupRef Id="AetherFiles" />
+      <ComponentGroupRef Id="AetherShortcuts" />
+    </Feature>
+  </Package>
+</Wix>
