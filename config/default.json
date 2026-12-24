@@ -1,0 +1,159 @@
+{
+  "app": {
+    "name": "AETHER",
+    "version": "1.0.0",
+    "simulation_mode": false,
+    "start_active": false,
+    "minimize_to_tray": true,
+    "show_overlay": true,
+    "theme": "aether_dark"
+  },
+  "camera": {
+    "device_index": 0,
+    "backend": "dshow",
+    "width": 640,
+    "height": 480,
+    "fps": 30,
+    "mirror": true,
+    "auto_exposure": true,
+    "buffer_size": 1,
+    "preprocessing": {
+      "enabled": true,
+      "mode": "adaptive",
+      "clahe_clip_limit": 2.0,
+      "clahe_tile_grid": 8,
+      "gamma_correction": true,
+      "gamma_target_brightness": 115.0,
+      "denoise": false,
+      "sharpen": false,
+      "sharpen_strength": 0.4,
+      "roi_enabled": false,
+      "roi_padding": 0.25
+    },
+    "quality": {
+      "min_sharpness": 35.0,
+      "min_brightness": 35.0,
+      "max_brightness": 235.0,
+      "min_fps": 12.0,
+      "max_dropped_ratio": 0.35,
+      "poor_quality_grace_s": 0.25,
+      "recovery_stable_s": 0.35
+    }
+  },
+  "tracking": {
+    "model_path": "models/hand_landmarker.task",
+    "num_hands": 2,
+    "min_hand_detection_confidence": 0.55,
+    "min_hand_presence_confidence": 0.55,
+    "min_tracking_confidence": 0.50,
+    "running_mode": "VIDEO",
+    "delegate": "CPU",
+    "dominant_hand": "Right",
+    "max_hand_lost_ms": 220,
+    "max_landmark_jump": 0.38,
+    "min_composite_confidence": 0.48
+  },
+  "cursor": {
+    "mode": "absolute",
+    "relative_gain": 1.8,
+    "monitor_mode": "primary",
+    "monitor_index": 0,
+    "active_region": {
+      "x_min": 0.14,
+      "y_min": 0.14,
+      "x_max": 0.86,
+      "y_max": 0.86
+    },
+    "smoothing": {
+      "algorithm": "one_euro",
+      "min_cutoff": 1.1,
+      "beta": 0.045,
+      "d_cutoff": 1.0
+    },
+    "sensitivity": 1.0,
+    "acceleration": 0.25,
+    "dead_zone_px": 1.6,
+    "precision_mode_speed_px_s": 90.0,
+    "precision_mode_gain": 0.55,
+    "pinch_anchor_history_s": 0.14,
+    "pinch_freeze_s": 0.11,
+    "edge_overscan": 0.03
+  },
+  "gestures": {
+    "enabled": {
+      "pointer": true,
+      "left_click": true,
+      "double_click": true,
+      "right_click": true,
+      "drag": true,
+      "scroll": true,
+      "zoom": true,
+      "window_manipulation": true,
+      "pause_resume": true
+    },
+    "scale_reference": "hybrid",
+    "pinch": {
+      "index_activate_ratio": 0.34,
+      "index_release_ratio": 0.46,
+      "middle_activate_ratio": 0.36,
+      "middle_release_ratio": 0.48,
+      "confirm_s": 0.045,
+      "release_confirm_s": 0.035,
+      "drag_hold_s": 0.26,
+      "drag_move_threshold_ratio": 0.18,
+      "double_click_window_s": 0.42,
+      "click_cooldown_s": 0.12,
+      "right_click_confirm_s": 0.075,
+      "right_click_cooldown_s": 0.35
+    },
+    "scroll": {
+      "confirm_s": 0.10,
+      "exit_confirm_s": 0.10,
+      "vertical_sensitivity": 18.0,
+      "horizontal_sensitivity": 16.0,
+      "dead_zone": 0.008,
+      "natural_direction": false,
+      "axis_lock_ratio": 1.45,
+      "smooth_alpha": 0.35,
+      "cooldown_s": 0.08
+    },
+    "zoom": {
+      "confirm_s": 0.12,
+      "step_ratio": 0.06,
+      "min_hand_separation": 0.08,
+      "cooldown_s": 0.05,
+      "use_magnifier_fallback": false,
+      "mode": "shortcut"
+    },
+    "window": {
+      "confirm_s": 0.18,
+      "move_gain": 1.25,
+      "resize_gain": 1.15,
+      "snap_edge_px": 28,
+      "maximize_lift_ratio": 0.12,
+      "restore_drop_ratio": 0.12,
+      "min_width": 260,
+      "min_height": 180,
+      "cooldown_s": 0.20
+    },
+    "pause_resume": {
+      "fist_hold_s": 0.45,
+      "open_palm_hold_s": 0.70,
+      "cooldown_s": 0.60
+    }
+  },
+  "safety": {
+    "emergency_hotkey": "<ctrl>+<alt>+<esc>",
+    "toggle_pause_hotkey": "<ctrl>+<alt>+p",
+    "watchdog_timeout_s": 0.75,
+    "auto_pause_on_tracking_loss_s": 3.0,
+    "release_buttons_on_tracking_loss": true,
+    "suppress_clicks_on_low_quality": true
+  },
+  "logging": {
+    "level": "INFO",
+    "file": "logs/aether.log",
+    "max_bytes": 5242880,
+    "backup_count": 3
+  }
+}

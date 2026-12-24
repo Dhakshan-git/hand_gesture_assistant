@@ -1,0 +1,62 @@
+{
+  "profiles": {
+    "standard_720p": {
+      "display_name": "Standard 720p Webcam",
+      "width": 1280,
+      "height": 720,
+      "fps": 30,
+      "backend": "dshow",
+      "preprocessing": {
+        "enabled": true,
+        "mode": "adaptive",
+        "clahe_clip_limit": 1.8,
+        "gamma_correction": true,
+        "denoise": false,
+        "sharpen": false
+      }
+    },
+    "standard_480p": {
+      "display_name": "Low-Latency 480p Webcam",
+      "width": 640,
+      "height": 480,
+      "fps": 30,
+      "backend": "dshow",
+      "preprocessing": {
+        "enabled": true,
+        "mode": "adaptive",
+        "clahe_clip_limit": 2.0,
+        "gamma_correction": true,
+        "denoise": false,
+        "sharpen": false
+      }
+    },
+    "low_light": {
+      "display_name": "Low Light / Noisy Webcam",
+      "width": 640,
+      "height": 480,
+      "fps": 30,
+      "backend": "dshow",
+      "preprocessing": {
+        "enabled": true,
+        "mode": "force",
+        "clahe_clip_limit": 2.8,
+        "gamma_correction": true,
+        "gamma_target_brightness": 135.0,
+        "denoise": true,
+        "sharpen": true,
+        "sharpen_strength": 0.35
+      }
+    },
+    "raw_passthrough": {
+      "display_name": "Raw (No Preprocessing)",
+      "width": 640,
+      "height": 480,
+      "fps": 30,
+      "backend": "dshow",
+      "preprocessing": {
+        "enabled": false,
+        "mode": "off"
+      }
+    }
+  }
+}

@@ -1,0 +1,7 @@
+# Pinned runtime dependencies verified on Python 3.13.17 (Windows 11 x64)
+mediapipe==1.5.0
+numpy==2.5.5
+opencv-python==5.1.0.95
+PySide6==6.12.1
+pynput==1.8.2
+psutil==7.2.2

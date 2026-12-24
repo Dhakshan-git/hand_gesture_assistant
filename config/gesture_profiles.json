@@ -1,0 +1,86 @@
+{
+  "profiles": {
+    "balanced": {
+      "display_name": "Balanced (Default)",
+      "description": "General-purpose thresholds suitable for most hands and lighting.",
+      "gestures": {
+        "pinch": {
+          "index_activate_ratio": 0.34,
+          "index_release_ratio": 0.46,
+          "middle_activate_ratio": 0.36,
+          "middle_release_ratio": 0.48,
+          "confirm_s": 0.045,
+          "drag_hold_s": 0.26
+        }
+      },
+      "cursor": {
+        "sensitivity": 1.0,
+        "smoothing": {
+          "min_cutoff": 1.1,
+          "beta": 0.045
+        }
+      }
+    },
+    "precision": {
+      "display_name": "High Precision",
+      "description": "Stronger smoothing and stricter pinch confirmation for small UI targets.",
+      "gestures": {
+        "pinch": {
+          "index_activate_ratio": 0.30,
+          "index_release_ratio": 0.44,
+          "confirm_s": 0.065,
+          "drag_hold_s": 0.30
+        }
+      },
+      "cursor": {
+        "sensitivity": 0.82,
+        "dead_zone_px": 2.2,
+        "smoothing": {
+          "min_cutoff": 0.75,
+          "beta": 0.03
+        }
+      }
+    },
+    "relaxed": {
+      "display_name": "Relaxed / Accessibility",
+      "description": "Looser pinch ratios and faster confirmation for reduced finger mobility.",
+      "gestures": {
+        "pinch": {
+          "index_activate_ratio": 0.42,
+          "index_release_ratio": 0.56,
+          "middle_activate_ratio": 0.44,
+          "middle_release_ratio": 0.58,
+          "confirm_s": 0.055,
+          "drag_hold_s": 0.32
+        }
+      },
+      "cursor": {
+        "sensitivity": 1.15,
+        "smoothing": {
+          "min_cutoff": 1.0,
+          "beta": 0.04
+        }
+      }
+    },
+    "rapid": {
+      "display_name": "Fast Response",
+      "description": "Low-latency filtering and snappy click transitions.",
+      "gestures": {
+        "pinch": {
+          "index_activate_ratio": 0.35,
+          "index_release_ratio": 0.45,
+          "confirm_s": 0.03,
+          "drag_hold_s": 0.20,
+          "click_cooldown_s": 0.08
+        }
+      },
+      "cursor": {
+        "sensitivity": 1.2,
+        "smoothing": {
+          "min_cutoff": 1.6,
+          "beta": 0.07
+        }
+      }
+    }
+  }
+}
