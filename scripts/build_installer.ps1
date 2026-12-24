@@ -51,7 +51,8 @@ if ($iscc) {
 $wix = Get-Command wix.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
 if ($wix) {
     Write-Host "Building AETHER-$Version-x64.msi..." -ForegroundColor Cyan
-    & $wix build -b SourceDir=dist\AETHER -d AppVersion=$MsiVersion installer\AETHER.wxs -o "release\AETHER-$Version-x64.msi"
+    $srcDir = (Resolve-Path "dist\AETHER").Path
+    & $wix build -b "SourceDir=$srcDir" -d AppVersion=$MsiVersion installer\AETHER.wxs -o "release\AETHER-$Version-x64.msi"
 } else {
     Write-Warning "WiX Toolset v5 (wix.exe) not installed — skipping .msi."
 }

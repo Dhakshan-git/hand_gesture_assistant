@@ -123,14 +123,22 @@ jobs:
         run: |
           dotnet tool install --global wix --version 5.0.2
           $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
+          $srcDir = (Resolve-Path "dist\AETHER").Path
           $msiPath = "release\AETHER-${{ steps.version.outputs.version }}-x64.msi"
-          wix build -b SourceDir=dist\AETHER -d AppVersion=${{ steps.version.outputs.msi_version }} installer\AETHER.wxs -o $msiPath
+          wix build -b "SourceDir=$srcDir" -d AppVersion=${{ steps.version.outputs.msi_version }} installer\AETHER.wxs -o $msiPath
+          if ((Get-Item $msiPath).Length -lt 20MB) {
+            throw "MSI installer is unexpectedly small ($((Get-Item $msiPath).Length) bytes); file harvesting likely failed."
+          }
 
       - name: Package portable ZIP
         shell: pwsh
         run: |
           $zipPath = "release\AETHER-${{ steps.version.outputs.version }}-windows-x64.zip"
           Compress-Archive -Path "dist\AETHER\*" -DestinationPath $zipPath -Force
+          $exePath = "release\AETHER-Setup-${{ steps.version.outputs.version }}-x64.exe"
+          if ((Get-Item $exePath).Length -lt 20MB) {
+            throw "Setup.exe is unexpectedly small ($((Get-Item $exePath).Length) bytes)."
+          }
           Get-ChildItem "release" | Select-Object Name, @{Name="SizeMB";Expression={[math]::Round($_.Length / 1MB, 1)}} | Format-Table -AutoSize
 
       - name: Upload Windows installers and portable ZIP
