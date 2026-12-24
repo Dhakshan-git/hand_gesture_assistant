@@ -64,7 +64,11 @@ class ConfidenceEvaluator:
                     # Smooth decay only for very large legitimate swings
                     temporal = max(0.55, 1.0 - mean_disp / max(0.2, max_disp * 2.5))
 
-        self._prev_landmarks[detection.track_id] = (lm.copy(), timestamp)
+        # Only refresh the reference baseline with anatomically plausible, non-jumping
+        # detections (or after a gap > 0.35s) so one false-positive teleport never
+        # poisons the baseline and rejects the real hand on the next frame.
+        if (anatomy_ok and visibility >= 0.72 and temporal >= 0.25) or prev is None or (timestamp - prev[1]) >= 0.35:
+            self._prev_landmarks[detection.track_id] = (lm.copy(), timestamp)
 
         # Prune old track entries occasionally
         stale = [tid for tid, (_, t) in self._prev_landmarks.items() if (timestamp - t) > 2.0]
