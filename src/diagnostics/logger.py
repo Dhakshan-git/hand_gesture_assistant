@@ -6,7 +6,7 @@ import logging
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from ..config_loader import resolve_path
+from ..config_loader import resolve_user_path
 
 _CONFIGURED = False
 
@@ -20,7 +20,8 @@ def setup_logging(
     """Configure root AETHER logger once with console + rotating file handlers."""
     global _CONFIGURED
     root = logging.getLogger("aether")
-    root.setLevel(getattr(logging, level.upper(), logging.INFO))
+    level_name = level.upper() if isinstance(level, str) else "INFO"
+    root.setLevel(getattr(logging, level_name, logging.INFO))
     if _CONFIGURED:
         return root
 
@@ -35,7 +36,7 @@ def setup_logging(
 
     if log_file:
         try:
-            path = resolve_path(log_file)
+            path = resolve_user_path(log_file)
             path.parent.mkdir(parents=True, exist_ok=True)
             fh = RotatingFileHandler(
                 path,

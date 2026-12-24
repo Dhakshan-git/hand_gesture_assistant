@@ -10,14 +10,42 @@ import numpy as np
 from ..mathematics.coordinate_mapping import ActiveRegion
 from ..mathematics.geometry import HAND_CONNECTIONS
 
-# Cybernetic cyan / electric blue palette (BGR for OpenCV)
-COLOR_CYAN = (255, 229, 0)
-COLOR_BLUE = (255, 140, 20)
-COLOR_GREEN = (120, 255, 100)
-COLOR_AMBER = (0, 200, 255)
-COLOR_RED = (60, 70, 255)
-COLOR_WHITE = (245, 248, 255)
-COLOR_DIM = (110, 125, 140)
+# Minimal modern palette (BGR for OpenCV) matching Modern Minimal dark theme
+COLOR_ACCENT = (246, 130, 59)   # #3B82F6 electric blue
+COLOR_SECONDARY = (182, 161, 161) # #A1A1B6 muted slate
+COLOR_GREEN = (94, 197, 34)     # #22C55E active emerald
+COLOR_AMBER = (11, 158, 245)    # #F59E0B warning amber
+COLOR_RED = (68, 68, 239)       # #EF4444 destructive red
+COLOR_WHITE = (245, 244, 244)   # #F4F4F5 primary crisp white
+COLOR_DIM = (122, 113, 113)     # #71717A muted gray
+
+# Backward-compatible aliases
+COLOR_CYAN = COLOR_ACCENT
+COLOR_BLUE = COLOR_SECONDARY
+
+
+def _blend_rect(
+    img: np.ndarray,
+    x1: int,
+    y1: int,
+    x2: int,
+    y2: int,
+    color: tuple[int, int, int],
+    alpha: float,
+    thickness: int = -1,
+) -> None:
+    """Blend a filled or outlined rectangle in-place on its ROI slice (avoids full-frame copy)."""
+    h, w = img.shape[:2]
+    bx1 = max(0, min(w, int(x1)))
+    by1 = max(0, min(h, int(y1)))
+    bx2 = max(0, min(w, int(x2)))
+    by2 = max(0, min(h, int(y2)))
+    if bx2 <= bx1 or by2 <= by1:
+        return
+    roi = img[by1:by2, bx1:bx2]
+    overlay = roi.copy()
+    cv2.rectangle(overlay, (0, 0), (bx2 - bx1 - 1, by2 - by1 - 1), color, thickness)
+    cv2.addWeighted(overlay, alpha, roi, 1.0 - alpha, 0, roi)
 
 
 def draw_debug_overlay(
@@ -44,18 +72,16 @@ def draw_debug_overlay(
         y1 = int(active_region.y_min * h)
         x2 = int(active_region.x_max * w)
         y2 = int(active_region.y_max * h)
-        overlay = out.copy()
-        cv2.rectangle(overlay, (x1, y1), (x2, y2), COLOR_CYAN, 1)
-        cv2.addWeighted(overlay, 0.32, out, 0.68, 0, out)
-        tick = max(12, min(28, (x2 - x1) // 10))
+        _blend_rect(out, x1, y1, x2, y2, COLOR_ACCENT, 0.18, thickness=1)
+        tick = max(12, min(24, (x2 - x1) // 12))
         for cx, cy, dx, dy in (
             (x1, y1, 1, 1),
             (x2, y1, -1, 1),
             (x1, y2, 1, -1),
             (x2, y2, -1, -1),
         ):
-            cv2.line(out, (cx, cy), (cx + dx * tick, cy), COLOR_CYAN, 2, cv2.LINE_AA)
-            cv2.line(out, (cx, cy), (cx, cy + dy * tick), COLOR_CYAN, 2, cv2.LINE_AA)
+            cv2.line(out, (cx, cy), (cx + dx * tick, cy), COLOR_WHITE, 2, cv2.LINE_AA)
+            cv2.line(out, (cx, cy), (cx, cy + dy * tick), COLOR_WHITE, 2, cv2.LINE_AA)
 
     if roi_box is not None:
         rx, ry, rw, rh = roi_box
@@ -87,7 +113,8 @@ def draw_debug_overlay(
         # Label near wrist
         if pts:
             wx, wy = pts[0]
-            label = f"{handedness[0]} {conf:.2f}"
+            hand_tag = handedness[0] if handedness else "?"
+            label = f"{hand_tag} {conf:.2f}"
             cv2.putText(
                 out,
                 label,
@@ -101,9 +128,7 @@ def draw_debug_overlay(
 
     if show_metrics:
         # Subtle top telemetry bar
-        bar = out.copy()
-        cv2.rectangle(bar, (0, 0), (w, 34), (10, 14, 20), -1)
-        cv2.addWeighted(bar, 0.65, out, 0.35, 0, out)
+        _blend_rect(out, 0, 0, w, 34, (10, 14, 20), 0.65, thickness=-1)
         state_color = (
             COLOR_RED if state_name in ("TRACKING_LOST", "EMERGENCY_STOP")
             else COLOR_AMBER if state_name == "PAUSED"
@@ -111,7 +136,16 @@ def draw_debug_overlay(
             else COLOR_CYAN
         )
         cv2.circle(out, (16, 17), 5, state_color, -1, cv2.LINE_AA)
+        perf_text = f"{fps:4.1f} FPS  {latency_ms:4.1f} ms"
+        (tw, _), _ = cv2.getTextSize(perf_text, cv2.FONT_HERSHEY_SIMPLEX, 0.48, 1)
+        perf_x = max(12, w - tw - 12)
         status_text = state_name if not gesture_label else f"{state_name} | {gesture_label}"
+        max_status_w = max(40, perf_x - 36)
+        while len(status_text) > 4:
+            (sw, _), _ = cv2.getTextSize(status_text, cv2.FONT_HERSHEY_SIMPLEX, 0.52, 1)
+            if sw <= max_status_w:
+                break
+            status_text = status_text[:-4] + "..."
         cv2.putText(
             out,
             status_text,
@@ -122,12 +156,10 @@ def draw_debug_overlay(
             1,
             cv2.LINE_AA,
         )
-        perf_text = f"{fps:4.1f} FPS  {latency_ms:4.1f} ms"
-        (tw, _), _ = cv2.getTextSize(perf_text, cv2.FONT_HERSHEY_SIMPLEX, 0.48, 1)
         cv2.putText(
             out,
             perf_text,
-            (max(200, w - tw - 12), 22),
+            (perf_x, 22),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.48,
             COLOR_CYAN,
@@ -137,12 +169,16 @@ def draw_debug_overlay(
 
     if not quality_ok or quality_warnings:
         msg = " | ".join(quality_warnings) if quality_warnings else "LOW TRACKING QUALITY"
-        bar = out.copy()
-        cv2.rectangle(bar, (0, h - 30), (w, h), (18, 18, 45), -1)
-        cv2.addWeighted(bar, 0.78, out, 0.22, 0, out)
+        warn_text = f"! {msg}"
+        while len(warn_text) > 8:
+            (ww, _), _ = cv2.getTextSize(warn_text, cv2.FONT_HERSHEY_SIMPLEX, 0.48, 1)
+            if ww <= max(60, w - 24):
+                break
+            warn_text = warn_text[:-4] + "..."
+        _blend_rect(out, 0, h - 30, w, h, (18, 18, 45), 0.78, thickness=-1)
         cv2.putText(
             out,
-            f"! {msg}",
+            warn_text,
             (12, h - 10),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.48,
