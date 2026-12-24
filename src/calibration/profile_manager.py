@@ -9,7 +9,8 @@ from ..config_loader import USER_PROFILES_DIR, load_json, save_json
 from .hand_profile import HandCalibrationProfile
 
 
-def _safe_name(name: str) -> str:
+def safe_profile_stem(name: str) -> str:
+    """Return the sanitized filesystem stem used to store ``name``."""
     cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "_", name.strip()).strip("_")
     return cleaned or "user_profile"
 
@@ -22,7 +23,7 @@ class ProfileManager:
         self.directory.mkdir(parents=True, exist_ok=True)
 
     def path_for(self, name: str) -> Path:
-        return self.directory / f"{_safe_name(name)}.json"
+        return self.directory / f"{safe_profile_stem(name)}.json"
 
     def save(self, profile: HandCalibrationProfile) -> Path:
         path = self.path_for(profile.name)
