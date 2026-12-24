@@ -45,8 +45,9 @@ class PointerDetector:
         )
         if not four_extended:
             return False
-        # Require index and middle not pinched tightly with thumb
-        return hand.thumb_index_ratio() > 0.50 and hand.finger_ext_ratio.get("thumb", 0.0) >= 0.68
+        # Require index and middle not pinched tightly with thumb (slightly relaxed
+        # so a natural open palm facing a laptop webcam registers reliably).
+        return hand.thumb_index_ratio() > 0.48 and hand.finger_ext_ratio.get("thumb", 0.0) >= 0.60
 
     def is_closed_fist(self, hand: NormalizedHand) -> bool:
         """True when all four non-thumb fingers are clearly curled into the palm.

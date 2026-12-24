@@ -46,8 +46,8 @@ class DragController:
         held_s = timestamp - self._start_time
         moved = math.hypot(norm_pos[0] - self._start_pos[0], norm_pos[1] - self._start_pos[1])
         move_thr = max(0.025, hand_scale * self.drag_move_threshold_ratio)
-        # Either sustained hold OR deliberate drag movement while pinched starts dragging.
-        if held_s >= self.drag_hold_s or (held_s >= 0.08 and moved >= move_thr):
+        # Either sustained hold OR deliberate drag movement after a clear pinch pause starts dragging.
+        if held_s >= self.drag_hold_s or (held_s >= 0.20 and moved >= move_thr):
             self._active = True
             return True
         return False
