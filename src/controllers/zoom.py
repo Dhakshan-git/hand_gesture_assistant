@@ -51,8 +51,12 @@ _PROCESS_ZOOM_STRATEGY: dict[str, str] = {
     "microsoft.photos.exe": "ctrl_wheel",
     "mspaint.exe": "ctrl_wheel",
     "irfanview.exe": "ctrl_plus_minus",
+    "i_view64.exe": "ctrl_plus_minus",
+    "i_view32.exe": "ctrl_plus_minus",
     "paintdotnet.exe": "ctrl_wheel",
     "gimp-2.10.exe": "ctrl_wheel",
+    "gimp-3.exe": "ctrl_wheel",
+    "gimp-3.0.exe": "ctrl_wheel",
     "blender.exe": "ctrl_wheel",
 }
 
@@ -64,11 +68,13 @@ def get_foreground_process_name() -> str:
     try:
         from ctypes import wintypes
 
-        hwnd = ctypes.windll.user32.GetForegroundWindow()
+        from ._win32 import user32
+
+        hwnd = user32.GetForegroundWindow()
         if not hwnd:
             return ""
         pid = wintypes.DWORD(0)
-        ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
         if not pid.value:
             return ""
         return psutil.Process(pid.value).name().lower()
@@ -85,11 +91,13 @@ class ZoomController:
         mouse: MouseController,
         use_magnifier_fallback: bool = False,
         simulation: bool = False,
+        mode: str = "shortcut",
     ) -> None:
         self.keyboard = keyboard
         self.mouse = mouse
         self.use_magnifier_fallback = bool(use_magnifier_fallback)
         self.simulation = bool(simulation)
+        self.mode = str(mode or "shortcut").lower()
         self.last_strategy = "ctrl_wheel"
         self.last_process = ""
 
@@ -102,9 +110,13 @@ class ZoomController:
         steps = max(-5, min(5, int(steps)))
         proc = "" if self.simulation else get_foreground_process_name()
         self.last_process = proc
-        strategy = _PROCESS_ZOOM_STRATEGY.get(proc)
-        if strategy is None:
-            strategy = "magnifier" if self.use_magnifier_fallback else "ctrl_wheel"
+
+        if self.mode in ("ctrl_wheel", "ctrl_plus_minus", "magnifier"):
+            strategy = self.mode
+        else:
+            strategy = _PROCESS_ZOOM_STRATEGY.get(proc)
+            if strategy is None:
+                strategy = "magnifier" if self.use_magnifier_fallback else "ctrl_wheel"
         self.last_strategy = strategy
 
         if strategy == "ctrl_plus_minus":
