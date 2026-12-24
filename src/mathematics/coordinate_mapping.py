@@ -92,25 +92,9 @@ def get_monitors() -> list[MonitorInfo]:
 
     from ctypes import wintypes
 
-    class RECT(ctypes.Structure):
-        _fields_ = [
-            ("left", wintypes.LONG),
-            ("top", wintypes.LONG),
-            ("right", wintypes.LONG),
-            ("bottom", wintypes.LONG),
-        ]
-
-    class MONITORINFOEXW(ctypes.Structure):
-        _fields_ = [
-            ("cbSize", wintypes.DWORD),
-            ("rcMonitor", RECT),
-            ("rcWork", RECT),
-            ("dwFlags", wintypes.DWORD),
-            ("szDevice", wintypes.WCHAR * 32),
-        ]
+    from ..controllers._win32 import MONITORINFOEXW, MONITORINFOF_PRIMARY, RECT, user32
 
     monitors: list[MonitorInfo] = []
-    MONITORINFOF_PRIMARY = 0x00000001
     MonitorEnumProc = ctypes.WINFUNCTYPE(
         wintypes.BOOL,
         wintypes.HMONITOR,
@@ -122,13 +106,21 @@ def get_monitors() -> list[MonitorInfo]:
     def _callback(hmonitor, hdc, lprect, lparam):
         info = MONITORINFOEXW()
         info.cbSize = ctypes.sizeof(MONITORINFOEXW)
-        if ctypes.windll.user32.GetMonitorInfoW(hmonitor, ctypes.byref(info)):
+        if user32.GetMonitorInfoW(hmonitor, ctypes.byref(info)):
             r = info.rcMonitor
             dpi_scale = 1.0
             try:
                 dpix = wintypes.UINT(96)
                 dpiy = wintypes.UINT(96)
-                if ctypes.windll.shcore.GetDpiForMonitor(
+                shcore = ctypes.WinDLL("shcore")
+                shcore.GetDpiForMonitor.argtypes = [
+                    wintypes.HMONITOR,
+                    ctypes.c_int,
+                    ctypes.POINTER(wintypes.UINT),
+                    ctypes.POINTER(wintypes.UINT),
+                ]
+                shcore.GetDpiForMonitor.restype = ctypes.c_long
+                if shcore.GetDpiForMonitor(
                     hmonitor, 0, ctypes.byref(dpix), ctypes.byref(dpiy)
                 ) == 0:
                     dpi_scale = dpix.value / 96.0
@@ -150,13 +142,20 @@ def get_monitors() -> list[MonitorInfo]:
         return True
 
     try:
-        ctypes.windll.user32.EnumDisplayMonitors(None, None, MonitorEnumProc(_callback), 0)
+        user32.EnumDisplayMonitors.argtypes = [
+            wintypes.HDC,
+            ctypes.POINTER(RECT),
+            MonitorEnumProc,
+            wintypes.LPARAM,
+        ]
+        user32.EnumDisplayMonitors.restype = wintypes.BOOL
+        user32.EnumDisplayMonitors(None, None, MonitorEnumProc(_callback), 0)
     except Exception:
         pass
 
     if not monitors:
-        w = int(ctypes.windll.user32.GetSystemMetrics(0)) or 1920
-        h = int(ctypes.windll.user32.GetSystemMetrics(1)) or 1080
+        w = int(user32.GetSystemMetrics(0)) or 1920
+        h = int(user32.GetSystemMetrics(1)) or 1080
         monitors.append(MonitorInfo(0, "Primary", 0, 0, w, h, True, 1.0))
 
     return monitors
@@ -278,6 +277,7 @@ class CoordinateMapper:
             freeze_s=pinch_freeze_s,
         )
         self._last_output: tuple[float, float] | None = None
+        self._relative_pos: tuple[float, float] | None = None
         self._last_raw_norm: tuple[float, float] | None = None
         self._last_timestamp: float | None = None
 
@@ -298,6 +298,7 @@ class CoordinateMapper:
         self.filter.reset()
         self.anchor_stabilizer.reset()
         self._last_output = None
+        self._relative_pos = None
         self._last_raw_norm = None
         self._last_timestamp = None
 
@@ -341,26 +342,41 @@ class CoordinateMapper:
         timestamp: float,
         apply_mirror: bool = False,
         record_history: bool = True,
+        dragging: bool = False,
     ) -> tuple[int, int]:
         """Map normalized fingertip coordinates to smoothed screen pixel coordinates."""
         nx = (1.0 - norm_x) if (apply_mirror and self.mirror) else norm_x
         ny = norm_y
         b = self.target_bounds
 
+        # Stronger adaptive anti-shake smoothing & dead zone while dragging.
+        eff_min_cutoff = (self.filter.min_cutoff * 0.45) if dragging else None
+        eff_beta = (self.filter.beta * 0.60) if dragging else None
+        eff_dead_zone = max(self.dead_zone_px, 4.0) if dragging else self.dead_zone_px
+        eff_prec_gain = min(self.precision_mode_gain, 0.40) if dragging else self.precision_mode_gain
+
         # If pinch anchor stabilizer is actively frozen, keep cursor glued to target.
         if self.anchor_stabilizer.is_frozen(timestamp) and self.anchor_stabilizer.anchor is not None:
             ax, ay = self.anchor_stabilizer.anchor
             self._last_output = (ax, ay)
+            if self.mode == "relative":
+                # Keep raw baseline current so unfreezing does not jump across the frozen delta.
+                self._relative_pos = (ax, ay)
+                self._last_raw_norm = (nx, ny)
+                self._last_timestamp = timestamp
             return int(round(ax)), int(round(ay))
 
         if self.mode == "relative":
-            if self._last_raw_norm is None or self._last_output is None or self._last_timestamp is None:
+            if self._relative_pos is None or self._last_raw_norm is None or self._last_timestamp is None:
                 rx, ry = self._map_absolute_raw(nx, ny)
+                self._relative_pos = (rx, ry)
                 self._last_raw_norm = (nx, ny)
                 self._last_output = (rx, ry)
                 self._last_timestamp = timestamp
                 self.filter.reset()
                 fx, fy = self.filter.filter(rx, ry, timestamp)
+                if record_history:
+                    self.anchor_stabilizer.record(fx, fy, 0.0, timestamp)
                 return int(round(fx)), int(round(fy))
 
             dt = max(1e-4, min(0.25, timestamp - self._last_timestamp))
@@ -381,29 +397,42 @@ class CoordinateMapper:
                 norm_speed = (speed_px_s - self.precision_mode_speed_px_s) / 900.0
                 gain = 1.0 + self.acceleration * min(2.0, norm_speed)
 
+            # Integrate onto the unfiltered virtual cursor so smoothing and dead-zone
+            # never discard slow hand movement over time.
             target_x, target_y = self._clamp_to_screen(
-                self._last_output[0] + dx_px * gain,
-                self._last_output[1] + dy_px * gain,
+                self._relative_pos[0] + dx_px * gain,
+                self._relative_pos[1] + dy_px * gain,
             )
-            fx, fy = self.filter.filter(target_x, target_y, timestamp)
+            self._relative_pos = (target_x, target_y)
+            fx, fy = self.filter.filter(
+                target_x,
+                target_y,
+                timestamp,
+                min_cutoff_override=eff_min_cutoff,
+                beta_override=eff_beta,
+            )
         else:
             raw_x, raw_y = self._map_absolute_raw(nx, ny)
-            fx, fy = self.filter.filter(raw_x, raw_y, timestamp)
-            # Subtle precision damping when hand is moving very slowly over small targets
-            if self._last_output is not None:
-                step = math.hypot(fx - self._last_output[0], fy - self._last_output[1])
-                if self.filter.speed < self.precision_mode_speed_px_s and step < 12.0:
-                    fx = self._last_output[0] + (fx - self._last_output[0]) * self.precision_mode_gain
-                    fy = self._last_output[1] + (fy - self._last_output[1]) * self.precision_mode_gain
+            fx, fy = self.filter.filter(
+                raw_x,
+                raw_y,
+                timestamp,
+                min_cutoff_override=eff_min_cutoff,
+                beta_override=eff_beta,
+            )
             self._last_raw_norm = (nx, ny)
             self._last_timestamp = timestamp
 
         fx, fy = self._clamp_to_screen(fx, fy)
 
-        # Dead zone suppresses micro-tremors when holding still.
+        # Dead zone suppresses micro-tremors before precision damping so slow moves aren't trapped.
         if self._last_output is not None:
-            if math.hypot(fx - self._last_output[0], fy - self._last_output[1]) < self.dead_zone_px:
+            step = math.hypot(fx - self._last_output[0], fy - self._last_output[1])
+            if step < eff_dead_zone:
                 fx, fy = self._last_output
+            elif self.mode != "relative" and self.filter.speed < self.precision_mode_speed_px_s and step < (18.0 if dragging else 12.0):
+                fx = self._last_output[0] + (fx - self._last_output[0]) * eff_prec_gain
+                fy = self._last_output[1] + (fy - self._last_output[1]) * eff_prec_gain
 
         self._last_output = (fx, fy)
         if record_history:
@@ -424,6 +453,9 @@ class CoordinateMapper:
             self._last_output[0], self._last_output[1], timestamp
         )
         self._last_output = (ax, ay)
+        if self.mode == "relative":
+            self._relative_pos = (ax, ay)
+        self.filter.set_position(ax, ay, timestamp)
         return int(round(ax)), int(round(ay))
 
     def release_pinch_anchor(self) -> None:
