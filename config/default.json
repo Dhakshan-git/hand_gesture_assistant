@@ -3,6 +3,7 @@
     "name": "AETHER",
     "version": "1.0.0",
     "simulation_mode": false,
+    "max_fps_mode": false,
     "start_active": false,
     "minimize_to_tray": true,
     "show_overlay": true,
@@ -66,13 +67,13 @@
     },
     "smoothing": {
       "algorithm": "one_euro",
-      "min_cutoff": 1.1,
-      "beta": 0.045,
+      "min_cutoff": 0.85,
+      "beta": 0.038,
       "d_cutoff": 1.0
     },
     "sensitivity": 1.0,
     "acceleration": 0.25,
-    "dead_zone_px": 1.6,
+    "dead_zone_px": 2.6,
     "precision_mode_speed_px_s": 90.0,
     "precision_mode_gain": 0.55,
     "pinch_anchor_history_s": 0.14,
@@ -89,7 +90,25 @@
       "scroll": true,
       "zoom": true,
       "window_manipulation": true,
-      "pause_resume": true
+      "pause_resume": true,
+      "hover_palm": true,
+      "two_hand_trigger": true
+    },
+    "hover_palm": {
+      "enabled": true,
+      "pause_s": 2.0,
+      "intent_delay_s": 0.30,
+      "max_speed_norm_s": 0.22,
+      "palm_confirm_s": 0.14,
+      "click_cooldown_s": 0.70,
+      "rearm_after_leave_s": 0.20,
+      "universal_palm_click": true
+    },
+    "two_hand_trigger": {
+      "enabled": true,
+      "palm_confirm_s": 0.10,
+      "fist_confirm_s": 0.14,
+      "cooldown_s": 0.28
     },
     "scale_reference": "hybrid",
     "pinch": {
@@ -99,23 +118,24 @@
       "middle_release_ratio": 0.48,
       "confirm_s": 0.045,
       "release_confirm_s": 0.035,
-      "drag_hold_s": 0.26,
-      "drag_move_threshold_ratio": 0.18,
+      "drag_hold_s": 0.30,
+      "drag_move_threshold_ratio": 0.24,
       "double_click_window_s": 0.42,
       "click_cooldown_s": 0.12,
-      "right_click_confirm_s": 0.075,
-      "right_click_cooldown_s": 0.35
+      "right_click_confirm_s": 0.095,
+      "right_click_cooldown_s": 0.40
     },
     "scroll": {
-      "confirm_s": 0.10,
-      "exit_confirm_s": 0.10,
-      "vertical_sensitivity": 18.0,
-      "horizontal_sensitivity": 16.0,
-      "dead_zone": 0.008,
-      "natural_direction": false,
+      "confirm_s": 0.06,
+      "exit_confirm_s": 0.18,
+      "vertical_sensitivity": 24.0,
+      "horizontal_sensitivity": 20.0,
+      "dead_zone": 0.005,
+      "natural_direction": true,
       "axis_lock_ratio": 1.45,
-      "smooth_alpha": 0.35,
-      "cooldown_s": 0.08
+      "smooth_alpha": 0.45,
+      "inertia_decay": 0.86,
+      "cooldown_s": 0.06
     },
     "zoom": {
       "confirm_s": 0.12,
