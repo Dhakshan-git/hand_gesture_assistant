@@ -8,6 +8,7 @@ on well-lit cameras.
 from __future__ import annotations
 
 import math
+import threading
 from typing import Any
 
 import cv2
@@ -18,7 +19,14 @@ class FramePreprocessor:
     """Applies optional gamma correction, CLAHE, mild denoising, and sharpening."""
 
     def __init__(self, config: dict[str, Any] | None = None) -> None:
-        cfg = config or {}
+        self._lock = threading.Lock()
+        self._gamma_lut_cache: dict[int, np.ndarray] = {}
+        self.last_applied_ops: list[str] = []
+        self.last_brightness: float | None = None
+        self.last_sharpness: float | None = None
+        self._apply_config(config or {})
+
+    def _apply_config(self, cfg: dict[str, Any]) -> None:
         self.enabled = bool(cfg.get("enabled", True))
         self.mode = str(cfg.get("mode", "adaptive"))  # "off", "adaptive", "force"
         self.clahe_clip_limit = float(cfg.get("clahe_clip_limit", 2.0))
@@ -31,13 +39,11 @@ class FramePreprocessor:
         self.sharpen_strength = float(cfg.get("sharpen_strength", 0.4))
         self.roi_enabled = bool(cfg.get("roi_enabled", False))
         self.roi_padding = float(cfg.get("roi_padding", 0.25))
-
         self._clahe = cv2.createCLAHE(
             clipLimit=self.clahe_clip_limit,
             tileGridSize=(self.clahe_tile_grid, self.clahe_tile_grid),
         )
-        self._gamma_lut_cache: dict[int, np.ndarray] = {}
-        self.last_applied_ops: list[str] = []
+        self._gamma_lut_cache.clear()
 
     def _get_gamma_lut(self, gamma: float) -> np.ndarray:
         key = int(round(gamma * 20.0))
@@ -50,24 +56,19 @@ class FramePreprocessor:
         return lut
 
     def update_config(self, config: dict[str, Any]) -> None:
-        self.__init__(config)
+        with self._lock:
+            self._apply_config(config)
 
-    def process(self, frame_bgr: np.ndarray, brightness: float | None = None, sharpness: float | None = None) -> np.ndarray:
-        """Return processed BGR frame (may be the original reference if bypassed)."""
-        self.last_applied_ops = []
-        if not self.enabled or self.mode == "off":
-            return frame_bgr
+    def _enhance_region(
+        self,
+        region_bgr: np.ndarray,
+        brightness: float,
+        sharpness: float,
+        force: bool,
+    ) -> tuple[np.ndarray, list[str]]:
+        out = region_bgr
+        ops: list[str] = []
 
-        out = frame_bgr
-        if brightness is None or sharpness is None:
-            small = frame_bgr[::4, ::4]
-            gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
-            if brightness is None:
-                brightness = float(np.mean(gray))
-            if sharpness is None:
-                sharpness = float(cv2.Laplacian(gray, cv2.CV_64F).var())
-
-        force = self.mode == "force"
         needs_gamma = force or (brightness < 82.0 or brightness > 195.0)
         needs_clahe = force or (brightness < 95.0 or brightness > 185.0)
         needs_denoise = self.denoise and (force or brightness < 65.0)
@@ -81,26 +82,70 @@ class FramePreprocessor:
             if abs(gamma - 1.0) > 0.08:
                 lut = self._get_gamma_lut(gamma)
                 out = cv2.LUT(out, lut)
-                self.last_applied_ops.append(f"gamma({gamma:.2f})")
+                ops.append(f"gamma({gamma:.2f})")
 
         if needs_clahe:
             ycrcb = cv2.cvtColor(out, cv2.COLOR_BGR2YCrCb)
             y, cr, cb = cv2.split(ycrcb)
             y = self._clahe.apply(y)
             out = cv2.cvtColor(cv2.merge((y, cr, cb)), cv2.COLOR_YCrCb2BGR)
-            self.last_applied_ops.append("clahe")
+            ops.append("clahe")
 
         if needs_denoise:
             out = cv2.bilateralFilter(out, d=5, sigmaColor=32, sigmaSpace=32)
-            self.last_applied_ops.append("denoise")
+            ops.append("denoise")
 
         if needs_sharpen and self.sharpen_strength > 0.01:
             blurred = cv2.GaussianBlur(out, (0, 0), sigmaX=1.2)
             alpha = 1.0 + self.sharpen_strength
             out = cv2.addWeighted(out, alpha, blurred, -self.sharpen_strength, 0)
-            self.last_applied_ops.append("sharpen")
+            ops.append("sharpen")
 
-        return out
+        return out, ops
+
+    def process(
+        self,
+        frame_bgr: np.ndarray,
+        brightness: float | None = None,
+        sharpness: float | None = None,
+        roi_box: tuple[int, int, int, int] | None = None,
+    ) -> np.ndarray:
+        """Return processed BGR frame (may be the original reference if bypassed)."""
+        with self._lock:
+            self.last_applied_ops = []
+            step = 4 if max(frame_bgr.shape[:2]) >= 640 else 2
+            if brightness is None or sharpness is None:
+                small = frame_bgr[::step, ::step]
+                gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+                if brightness is None:
+                    brightness = float(np.mean(gray))
+                if sharpness is None:
+                    sharpness = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+            self.last_brightness = brightness
+            self.last_sharpness = sharpness
+
+            if not self.enabled or self.mode == "off":
+                return frame_bgr
+
+            force = self.mode == "force"
+            if self.roi_enabled and roi_box is not None:
+                rx, ry, rw, rh = roi_box
+                h, w = frame_bgr.shape[:2]
+                x1 = max(0, min(w - 1, int(rx)))
+                y1 = max(0, min(h - 1, int(ry)))
+                x2 = max(x1 + 1, min(w, x1 + int(rw)))
+                y2 = max(y1 + 1, min(h, y1 + int(rh)))
+                enhanced, ops = self._enhance_region(frame_bgr[y1:y2, x1:x2], brightness, sharpness, force)
+                if ops:
+                    out = frame_bgr.copy()
+                    out[y1:y2, x1:x2] = enhanced
+                    self.last_applied_ops = ops + ["roi"]
+                    return out
+                return frame_bgr
+
+            out, ops = self._enhance_region(frame_bgr, brightness, sharpness, force)
+            self.last_applied_ops = ops
+            return out
 
     @staticmethod
     def compute_roi(
