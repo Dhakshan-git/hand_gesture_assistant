@@ -18,8 +18,11 @@ htmlcov/
 .mypy_cache/
 .ruff_cache/
 
-# Models (downloaded by scripts/download_model.py)
+# Models & downloaded fonts (fetched by scripts/download_model.py & download_fonts.py)
 models/*.task
+assets/fonts/*.ttf
+assets/fonts/*.otf
+*.part
 
 # Local runtime state & profiles
 logs/
@@ -33,6 +36,7 @@ config/active_profile.json
 Thumbs.db
 .DS_Store
 
-# PyInstaller
+# PyInstaller & installers
 *.spec.bak
 release/
+installer/redist/
