@@ -123,7 +123,14 @@ class OneEuroFilter2D:
         if d_cutoff is not None:
             self.d_cutoff = max(0.01, float(d_cutoff))
 
-    def filter(self, x: float, y: float, timestamp: float) -> tuple[float, float]:
+    def filter(
+        self,
+        x: float,
+        y: float,
+        timestamp: float,
+        min_cutoff_override: float | None = None,
+        beta_override: float | None = None,
+    ) -> tuple[float, float]:
         if self._t_prev is None or self._x_prev is None:
             self._x_prev = (float(x), float(y))
             self._dx_prev = (0.0, 0.0)
@@ -148,7 +155,9 @@ class OneEuroFilter2D:
         dy_hat = _exponential_smoothing(a_d, dy, self._dx_prev[1])
         speed = math.hypot(dx_hat, dy_hat)
 
-        cutoff = self.min_cutoff + self.beta * speed
+        mc = self.min_cutoff if min_cutoff_override is None else max(0.01, float(min_cutoff_override))
+        bt = self.beta if beta_override is None else max(0.0, float(beta_override))
+        cutoff = mc + bt * speed
         a = _smoothing_factor(te, cutoff)
         x_hat = _exponential_smoothing(a, float(x), self._x_prev[0])
         y_hat = _exponential_smoothing(a, float(y), self._x_prev[1])
@@ -158,6 +167,13 @@ class OneEuroFilter2D:
         self._t_prev = float(timestamp)
         self._speed = speed
         return (x_hat, y_hat)
+
+    def set_position(self, x: float, y: float, timestamp: float) -> None:
+        """Reset filter state directly to an anchor position with zero velocity."""
+        self._x_prev = (float(x), float(y))
+        self._dx_prev = (0.0, 0.0)
+        self._t_prev = float(timestamp)
+        self._speed = 0.0
 
     @property
     def speed(self) -> float:
