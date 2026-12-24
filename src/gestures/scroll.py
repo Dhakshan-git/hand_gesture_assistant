@@ -20,12 +20,14 @@ class ScrollDetector:
         self.natural_direction = bool(cfg.get("natural_direction", False))
         self.axis_lock_ratio = float(cfg.get("axis_lock_ratio", 1.45))
         self.smooth_alpha = float(cfg.get("smooth_alpha", 0.35))
+        self.inertia_decay = float(cfg.get("inertia_decay", 0.86))
 
         self._candidate_since: float | None = None
         self._exit_since: float | None = None
         self._active = False
         self._anchor: tuple[float, float] | None = None
         self._smooth_delta: tuple[float, float] = (0.0, 0.0)
+        self._velocity: tuple[float, float] = (0.0, 0.0)
         self._accum_v = 0.0
         self._accum_h = 0.0
 
@@ -38,6 +40,7 @@ class ScrollDetector:
         self.natural_direction = bool(config.get("natural_direction", self.natural_direction))
         self.axis_lock_ratio = float(config.get("axis_lock_ratio", self.axis_lock_ratio))
         self.smooth_alpha = float(config.get("smooth_alpha", self.smooth_alpha))
+        self.inertia_decay = max(0.0, min(0.95, float(config.get("inertia_decay", self.inertia_decay))))
 
     def reset(self) -> None:
         self._candidate_since = None
@@ -45,25 +48,30 @@ class ScrollDetector:
         self._active = False
         self._anchor = None
         self._smooth_delta = (0.0, 0.0)
+        self._velocity = (0.0, 0.0)
         self._accum_v = 0.0
         self._accum_h = 0.0
 
-    def is_scroll_posture(self, hand: NormalizedHand) -> bool:
+    def is_scroll_posture(self, hand: NormalizedHand, relaxed: bool = False) -> bool:
         """True when index and middle fingers are extended while ring and pinky are curled."""
         ext = hand.fingers_extended
         if not (ext.get("index", False) and ext.get("middle", False)):
             return False
-        if ext.get("ring", False) or ext.get("pinky", False):
+        if not relaxed:
+            if ext.get("ring", False) or ext.get("pinky", False):
+                return False
+        elif ext.get("ring", False) and ext.get("pinky", False):
+            # Allow brief single-finger lift during a fast swipe, exit only on full open palm.
             return False
         # Ensure thumb is not pinching either finger (prevents pinch/scroll collision)
         if hand.thumb_index_ratio() < 0.45 or hand.thumb_middle_ratio() < 0.45:
             return False
         # Keep index and middle reasonably together to distinguish from wide peace/open hand
-        return hand.pinch_distances_norm.get("index_middle", 0.0) < 0.95
+        return hand.pinch_distances_norm.get("index_middle", 0.0) < (1.05 if relaxed else 0.95)
 
     def check_activation(self, hand: NormalizedHand, timestamp: float) -> bool:
-        posture = self.is_scroll_posture(hand)
         if not self._active:
+            posture = self.is_scroll_posture(hand, relaxed=False)
             self._exit_since = None
             if posture:
                 if self._candidate_since is None:
@@ -72,6 +80,7 @@ class ScrollDetector:
                     self._active = True
                     self._anchor = self._midpoint(hand)
                     self._smooth_delta = (0.0, 0.0)
+                    self._velocity = (0.0, 0.0)
                     self._accum_v = 0.0
                     self._accum_h = 0.0
                     return True
@@ -79,8 +88,8 @@ class ScrollDetector:
                 self._candidate_since = None
             return False
 
-        # Currently active: check exit hysteresis
-        if posture:
+        # Currently active: relaxed exit hysteresis prevents dropping mid-swipe.
+        if self.is_scroll_posture(hand, relaxed=True):
             self._exit_since = None
             return True
         if self._exit_since is None:
@@ -115,10 +124,25 @@ class ScrollDetector:
         if abs(dy) < self.dead_zone:
             dy = 0.0
 
-        # Exponential smoothing of delta removes jitter while staying responsive
+        # Exponential smoothing of delta removes jitter while staying responsive.
         a = self.smooth_alpha
         sdx = a * dx + (1.0 - a) * self._smooth_delta[0]
         sdy = a * dy + (1.0 - a) * self._smooth_delta[1]
+
+        # Apply gentle swipe inertia when fingers slow down right after a fast flick.
+        if dx == 0.0 and dy == 0.0 and self.inertia_decay > 0.0:
+            vx, vy = self._velocity[0] * self.inertia_decay, self._velocity[1] * self.inertia_decay
+            if abs(vx) < 0.0012:
+                vx = 0.0
+            if abs(vy) < 0.0012:
+                vy = 0.0
+            self._velocity = (vx, vy)
+            if abs(vx) > abs(sdx):
+                sdx = vx
+            if abs(vy) > abs(sdy):
+                sdy = vy
+        else:
+            self._velocity = (sdx, sdy)
         self._smooth_delta = (sdx, sdy)
 
         # Axis locking prevents accidental diagonal scrolling
